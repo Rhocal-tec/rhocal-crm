@@ -14,6 +14,7 @@ import { ItensTab } from './ItensTab'
 import { MarcarPerdidoSection } from './MarcarPerdidoSection'
 import { OmieOrcamentoSection } from './OmieOrcamentoSection'
 import { OrcamentoPdfButton } from './OrcamentoPdfButton'
+import { TrocarClienteSection } from './TrocarClienteSection'
 import { TarefasTab } from '@/components/tarefas/TarefasTab'
 import type { Database, SetorTipo } from '@/types/database'
 
@@ -655,6 +656,19 @@ export function PedidoDetalheModal({
 
           {aba === 'dados' && !somenteLeituraComercial && (
             <OrcamentoPdfButton pedido={pedido} itens={itens} setor={setor} />
+          )}
+
+          {aba === 'dados' && !somenteLeituraComercial && (
+            <TrocarClienteSection
+              pedido={pedido}
+              setor={setor}
+              onPedidoAtualizado={(atualizado) => {
+                setPedido(atualizado)
+                setTelefoneInput(atualizado.cliente_telefone ?? '')
+                setContatoInput(atualizado.cliente_contato ?? '')
+                setCnpjInput(atualizado.cliente_cnpj ?? '')
+              }}
+            />
           )}
 
           {aba === 'dados' && !somenteLeituraComercial && (
