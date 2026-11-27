@@ -1401,6 +1401,48 @@ export interface Database {
         }
         Relationships: []
       }
+      cliente_contatos: {
+        Row: {
+          id: string
+          cliente_chave: string
+          cliente_cnpj: string | null
+          nome: string | null
+          cargo: string | null
+          telefone: string | null
+          email: string | null
+          observacao: string | null
+          ativo: boolean
+          criado_por: string | null
+          criado_em: string
+        }
+        Insert: {
+          id?: string
+          cliente_chave: string
+          cliente_cnpj?: string | null
+          nome?: string | null
+          cargo?: string | null
+          telefone?: string | null
+          email?: string | null
+          observacao?: string | null
+          ativo?: boolean
+          criado_por?: string | null
+          criado_em?: string
+        }
+        Update: {
+          id?: string
+          cliente_chave?: string
+          cliente_cnpj?: string | null
+          nome?: string | null
+          cargo?: string | null
+          telefone?: string | null
+          email?: string | null
+          observacao?: string | null
+          ativo?: boolean
+          criado_por?: string | null
+          criado_em?: string
+        }
+        Relationships: []
+      }
       cs_contatos: {
         Row: {
           id: string

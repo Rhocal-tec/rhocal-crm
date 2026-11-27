@@ -19,6 +19,8 @@ import { podeVerReclamacoesCS } from '@/lib/cs/permissions'
 import type { DadosCS } from '@/lib/cs/useDadosCS'
 import { FichaClienteModal } from '@/components/inteligencia/FichaClienteModal'
 import { ClienteFormModal } from '@/components/clientes/ClienteFormModal'
+import { ContatosCliente } from './ContatosCliente'
+import { PedidoResumoModal } from './PedidoResumoModal'
 import { ReclamacaoForm } from './ReclamacaoForm'
 import { RepasseForm } from './RepasseForm'
 import type { Database } from '@/types/database'
@@ -165,6 +167,7 @@ export function TelaAtendimento({
   const [abrindoCadastro, setAbrindoCadastro] = useState(false)
   const [copiado, setCopiado] = useState(false)
   const [finalizando, setFinalizando] = useState(false)
+  const [pedidoAberto, setPedidoAberto] = useState<{ id: string; numero: number } | null>(null)
   const [erro, setErro] = useState<string | null>(null)
 
   // Abre o cadastro do cliente para a CS completar telefone, contato, e-mail etc.
@@ -321,7 +324,31 @@ export function TelaAtendimento({
     if (n <= 6 && !reclamacaoAberta) setModalReclamacao(true)
   }
 
+  // "Salvar e próximo" fica travado até alguma pergunta ser respondida (ou o
+  // atendimento ter gerado reclamação/repasse), para não registrar um contato
+  // vazio por clique sem querer. Quem não conseguiu falar usa "Sem retorno".
+  const temResposta =
+    pesquisa.nota !== null ||
+    pesquisa.motivos.length > 0 ||
+    pesquisa.comentario.trim() !== '' ||
+    pesquisa.p1.trim() !== '' ||
+    pesquisa.p2.length > 0 ||
+    pesquisa.p3Sim !== null ||
+    pesquisa.p3Nome.trim() !== '' ||
+    pesquisa.p3Texto.trim() !== '' ||
+    pesquisa.p4.trim() !== '' ||
+    pesquisa.p5.trim() !== '' ||
+    pesquisa.ajustes.trim() !== '' ||
+    pesquisa.proximaReposicao.trim() !== '' ||
+    pesquisa.aceita !== null ||
+    reclamacaoAberta ||
+    repasseFeito
+
   async function finalizar(status: 'respondeu' | 'sem_retorno') {
+    if (status === 'respondeu' && !temResposta) {
+      setErro('Responda ao menos uma pergunta para salvar. Se não conseguiu falar com o cliente, use "Sem retorno".')
+      return
+    }
     setErro(null)
     setFinalizando(true)
     await persistir()
@@ -488,6 +515,8 @@ export function TelaAtendimento({
             </button>
           </div>
 
+          <ContatosCliente cliente={cliente} omie={omie} usuarioId={profile.id} />
+
           <div className="rounded-lg border border-white/10 bg-surface p-3">
             <p className="text-[11px] uppercase tracking-wide text-muted">Dados do Omie</p>
             {omieEstado === 'carregando' && <p className="text-xs text-muted">Buscando no Omie…</p>}
@@ -537,9 +566,17 @@ export function TelaAtendimento({
               {cliente.ticketMedio !== null && ` · ticket ${formatarMoeda(cliente.ticketMedio)}`}
             </p>
             <ul className="mt-2 space-y-1">
-              {cliente.historicoPedidos.slice(0, 5).map((p) => (
+              {cliente.historicoPedidos.slice(0, 3).map((p) => (
                 <li key={p.id} className="text-xs text-primary/80">
-                  #{p.numero} · {formatarDataSomente(p.dataEfetuacao ?? p.criado_em)} · {STATUS_LABELS[p.status] ?? p.status}
+                  <button
+                    type="button"
+                    onClick={() => setPedidoAberto({ id: p.id, numero: p.numero })}
+                    title="Ver os detalhes do pedido"
+                    className="rounded border border-accent-primary/40 bg-accent-primary/10 px-1.5 py-0.5 font-semibold text-accent-primary hover:bg-accent-primary/20"
+                  >
+                    #{p.numero}
+                  </button>{' '}
+                  · {formatarDataSomente(p.dataEfetuacao ?? p.criado_em)} · {STATUS_LABELS[p.status] ?? p.status}
                   {p.total > 0 && ` · ${formatarMoeda(p.total)}`}
                 </li>
               ))}
@@ -791,11 +828,14 @@ export function TelaAtendimento({
 
           <button
             onClick={() => finalizar('respondeu')}
-            disabled={finalizando}
-            className="rounded-md bg-accent-primary px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-accent-primary-dark disabled:opacity-50"
+            disabled={finalizando || !temResposta}
+            title={temResposta ? undefined : 'Responda ao menos uma pergunta para liberar'}
+            className="rounded-md bg-accent-primary px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-accent-primary-dark disabled:cursor-not-allowed disabled:opacity-50"
           >
-            ✓ Salvar e próximo
-            <span className="block text-[10px] font-normal opacity-80">Ctrl + Enter</span>
+            {temResposta ? '✓ Salvar e próximo' : '🔒 Salvar e próximo'}
+            <span className="block text-[10px] font-normal opacity-80">
+              {temResposta ? 'Ctrl + Enter' : 'Responda ao menos uma pergunta'}
+            </span>
           </button>
           <button
             onClick={() => finalizar('sem_retorno')}
@@ -863,6 +903,11 @@ export function TelaAtendimento({
         }}
       />
       <FichaClienteModal cliente={fichaAberta ? cliente : null} onClose={() => setFichaAberta(false)} />
+      <PedidoResumoModal
+        pedidoId={pedidoAberto?.id ?? null}
+        numero={pedidoAberto?.numero ?? null}
+        onClose={() => setPedidoAberto(null)}
+      />
       <ClienteFormModal
         open={cadastroAberto}
         onClose={() => setCadastroAberto(false)}
