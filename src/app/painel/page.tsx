@@ -19,7 +19,7 @@ import {
   type PedidoPerdidoLinha,
 } from '@/components/painel/MotivosPerdaCard'
 import { KANBAN_COLUMNS, STATUS_LABELS, STATUS_STRIPE_VAR } from '@/lib/kanban/status'
-import { ehStatusTerminal } from '@/lib/kanban/status-terminais'
+import { paginar, emLotes } from '@/lib/newsroom/paginar'
 import { estaParado } from '@/lib/kanban/dias-parado'
 import { formatarMoeda } from '@/lib/kanban/formatacao'
 import { proximoDia } from '@/lib/kanban/filtro-data'
@@ -129,38 +129,65 @@ export default function PainelPage() {
 
       try {
         const { inicio, fim } = range
-        let queryPedidos = supabase
-          .from('pedidos')
-          .select('id, numero, cliente_nome, criado_por, status, ultima_movimentacao, criado_em, motivo_perda')
-          .eq('empresa_id', empresaAtiva!.id)
-
-        if (inicio) queryPedidos = queryPedidos.gte('criado_em', `${inicio}T00:00:00`)
-        if (fim) queryPedidos = queryPedidos.lt('criado_em', `${proximoDia(fim)}T00:00:00`)
-
-        const [{ data: pedidos, error: erroPedidos }, { data: profilesData, error: erroProfiles }] =
-          await Promise.all([queryPedidos, supabase.from('profiles').select('id, nome')])
-        if (erroPedidos) throw erroPedidos
-        if (erroProfiles) throw erroProfiles
-        const listaPedidos = pedidos ?? []
-        const nomePorId = new Map((profilesData ?? []).map((p) => [p.id, p.nome]))
-
-        // Pedidos ativos por etapa (as 5 colunas do kanban).
-        const contagem: Partial<Record<PedidoStatus, number>> = {}
-        for (const status of KANBAN_COLUMNS) contagem[status] = 0
-        for (const p of listaPedidos) {
-          if (contagem[p.status] !== undefined) {
-            contagem[p.status] = (contagem[p.status] ?? 0) + 1
-          }
+        // O PostgREST devolve no máximo 1000 linhas por consulta: pagina até acabar
+        // (senão períodos longos ficavam cortados em silêncio).
+        const pedidosDoPeriodo = (de: number, ate: number) => {
+          let q = supabase
+            .from('pedidos')
+            .select(
+              'id, numero, cliente_nome, criado_por, status, ultima_movimentacao, criado_em, motivo_perda, orcamento_direto',
+            )
+            .eq('empresa_id', empresaAtiva!.id)
+          if (inicio) q = q.gte('criado_em', `${inicio}T00:00:00`)
+          if (fim) q = q.lt('criado_em', `${proximoDia(fim)}T00:00:00`)
+          return q.order('id').range(de, ate)
         }
 
-        // Parados 3+ dias, só entre os que ainda estão no kanban ativo.
-        const parados = listaPedidos.filter(
-          (p) =>
-            (KANBAN_COLUMNS as string[]).includes(p.status) && estaParado(p.ultima_movimentacao),
-        ).length
+        const [listaPedidos, ativosAgora, { data: profilesData, error: erroProfiles }] = await Promise.all([
+          paginar(pedidosDoPeriodo),
+          // Fotografia de AGORA: tudo que está nas colunas do kanban, qualquer que
+          // seja a data de criação (um orçamento de meses atrás ainda em
+          // negociação continua contando).
+          paginar((de, ate) =>
+            supabase
+              .from('pedidos')
+              .select('id, status, ultima_movimentacao')
+              .eq('empresa_id', empresaAtiva!.id)
+              .in('status', KANBAN_COLUMNS)
+              .order('id')
+              .range(de, ate),
+          ),
+          supabase.from('profiles').select('id, nome'),
+        ])
+        if (erroProfiles) throw erroProfiles
+        const nomePorId = new Map((profilesData ?? []).map((p) => [p.id, p.nome]))
 
-        // Taxa de conversão: EFETUADOS ÷ (EFETUADOS + PERDIDOS) no período.
-        const efetuados = listaPedidos.filter((p) => p.status === 'PEDIDO_EFETUADO').length
+        // Pedidos ativos por etapa (as 5 colunas do kanban) — fotografia de agora.
+        const contagem: Partial<Record<PedidoStatus, number>> = {}
+        for (const status of KANBAN_COLUMNS) contagem[status] = 0
+        for (const p of ativosAgora) {
+          contagem[p.status] = (contagem[p.status] ?? 0) + 1
+        }
+
+        // Parados 3+ dias entre os que estão no kanban ativo agora.
+        const parados = ativosAgora.filter((p) => estaParado(p.ultima_movimentacao)).length
+
+        // Taxa de conversão: EFETUADOS ÷ (EFETUADOS + PERDIDOS), entre os pedidos
+        // criados no período. "Efetuado" = já chegou a PEDIDO_EFETUADO (ou além, como
+        // ENTREGUE) em algum momento — o marco vem do histórico. Antes contava só
+        // quem estava parado em PEDIDO_EFETUADO agora, e como o pedido logo segue
+        // para ENTREGUE/arquivado, o resultado quase sempre dava 0%.
+        const { data: marcosData, error: erroMarcos } = await supabase
+          .rpc('fn_pedidos_marcos', { p_empresa_id: empresaAtiva!.id })
+          .range(0, 4999)
+        const idsEfetuados = new Set(
+          erroMarcos
+            ? listaPedidos
+                .filter((p) => p.status === 'PEDIDO_EFETUADO' || p.status === 'ENTREGUE')
+                .map((p) => p.id)
+            : (marcosData ?? []).filter((m) => m.efetuado_em).map((m) => m.pedido_id),
+        )
+        const efetuados = listaPedidos.filter((p) => idsEfetuados.has(p.id)).length
         const perdidos = listaPedidos.filter((p) => p.status === 'PERDIDO').length
         const denominador = efetuados + perdidos
         const taxa = denominador > 0 ? (efetuados / denominador) * 100 : null
@@ -171,21 +198,25 @@ export default function PainelPage() {
         // os itens dos PERDIDOS na mesma query (idsParaItens), reaproveitado
         // pelo valor exibido no drill-down de "Motivos de perda" — evita uma
         // segunda query só pra isso.
-        const idsAtivos = listaPedidos.filter((p) => !ehStatusTerminal(p.status)).map((p) => p.id)
+        const idsAtivos = ativosAgora.map((p) => p.id)
         const idsPerdidos = listaPedidos.filter((p) => p.status === 'PERDIDO').map((p) => p.id)
         const idsParaItens = Array.from(new Set([...idsAtivos, ...idsPerdidos]))
 
         const valorPorPedido = new Map<string, number>()
-        if (idsParaItens.length > 0) {
-          const { data: itens, error: erroItens } = await supabase
-            .from('pedido_itens')
-            .select('pedido_id, preco_venda, quantidade')
-            .in('pedido_id', idsParaItens)
-            .eq('excluido', false)
-          if (erroItens) throw erroItens
+        // Em lotes (lista de ids longa estoura o tamanho da URL) e paginado (limite de 1000 linhas).
+        for (const lote of emLotes(idsParaItens, 100)) {
+          const itens = await paginar((de, ate) =>
+            supabase
+              .from('pedido_itens')
+              .select('pedido_id, preco_venda, quantidade')
+              .in('pedido_id', lote)
+              .eq('excluido', false)
+              .order('id')
+              .range(de, ate),
+          )
           // preco_venda é o preço UNITÁRIO do item — precisa multiplicar pela
           // quantidade para chegar no valor da linha.
-          for (const item of itens ?? []) {
+          for (const item of itens) {
             const atual = valorPorPedido.get(item.pedido_id) ?? 0
             valorPorPedido.set(item.pedido_id, atual + Number(item.preco_venda ?? 0) * Number(item.quantidade))
           }
@@ -230,16 +261,29 @@ export default function PainelPage() {
         const STATUS_COTADO = ['PEDIDO_COTADO', 'APROVADO_CLIENTE', 'PEDIDO_EFETUADO', 'ENTREGUE']
 
         if (idsTodos.length > 0) {
-          const { data: logs, error: erroLogs } = await supabase
-            .from('audit_log')
-            .select('registro_id, data_hora, dados_antes, dados_depois')
-            .eq('tabela', 'pedidos')
-            .in('registro_id', idsTodos)
-            .order('data_hora', { ascending: true })
-          if (erroLogs) throw erroLogs
+          // Em lotes e paginado: com muitos pedidos a lista de ids estourava a URL e
+          // o histórico passava de 1000 linhas, cortando tempos e etapas em silêncio.
+          const logs: {
+            registro_id: string
+            data_hora: string
+            dados_antes: unknown
+            dados_depois: unknown
+          }[] = []
+          for (const lote of emLotes(idsTodos, 60)) {
+            const parte = await paginar((de, ate) =>
+              supabase
+                .from('audit_log')
+                .select('registro_id, data_hora, dados_antes, dados_depois')
+                .eq('tabela', 'pedidos')
+                .in('registro_id', lote)
+                .order('data_hora', { ascending: true })
+                .range(de, ate),
+            )
+            logs.push(...parte)
+          }
 
           const eventosPorPedido = new Map<string, EventoAudit[]>()
-          for (const log of logs ?? []) {
+          for (const log of logs) {
             const antes = (log.dados_antes as Record<string, unknown> | null)?.status
             const depois = (log.dados_depois as Record<string, unknown> | null)?.status
             const lista = eventosPorPedido.get(log.registro_id) ?? []
@@ -254,6 +298,9 @@ export default function PainelPage() {
           // Tempo de cotação: orçamento (criação) → 1ª vez que chegou a "cotado" ou além.
           // Pedidos ainda sem cotação (em PEDIDO/EM_COTACAO) entram como "aguardando".
           for (const p of listaPedidos) {
+            // Orçamento direto já nasce cotado (a cotação não passa por Compras):
+            // entrava com 0 h e puxava a média e a mediana para baixo.
+            if (p.orcamento_direto) continue
             const evs = eventosPorPedido.get(p.id) ?? []
             const cotado = evs.find((e) => e.depois && STATUS_COTADO.includes(e.depois))
             const entrou = evs.find((e) => e.depois === 'EM_COTACAO')
@@ -347,17 +394,15 @@ export default function PainelPage() {
 
       try {
         const { inicio, fim } = range
-        let queryOport = supabase
-          .from('oportunidades')
-          .select('id, status, origem, criado_em')
-          .eq('empresa_id', empresaAtiva!.id)
-
-        if (inicio) queryOport = queryOport.gte('criado_em', `${inicio}T00:00:00`)
-        if (fim) queryOport = queryOport.lt('criado_em', `${proximoDia(fim)}T00:00:00`)
-
-        const { data: oportunidades, error: erroOport } = await queryOport
-        if (erroOport) throw erroOport
-        const lista = oportunidades ?? []
+        const lista = await paginar((de, ate) => {
+          let q = supabase
+            .from('oportunidades')
+            .select('id, status, origem, criado_em')
+            .eq('empresa_id', empresaAtiva!.id)
+          if (inicio) q = q.gte('criado_em', `${inicio}T00:00:00`)
+          if (fim) q = q.lt('criado_em', `${proximoDia(fim)}T00:00:00`)
+          return q.order('id').range(de, ate)
+        })
 
         // Contagem por etapa — funil completo, inclusive terminais (GANHO/PERDIDO).
         const contagem: Partial<Record<OportunidadeStatus, number>> = {}
@@ -375,15 +420,22 @@ export default function PainelPage() {
         // seguinte.
         const conversaoEtapas: BarraDado[] = []
         if (ids.length > 0) {
-          const { data: logs, error: erroLogs } = await supabase
-            .from('audit_log')
-            .select('registro_id, dados_depois')
-            .eq('tabela', 'oportunidades')
-            .in('registro_id', ids)
-          if (erroLogs) throw erroLogs
+          const logs: { registro_id: string; dados_depois: unknown }[] = []
+          for (const lote of emLotes(ids, 60)) {
+            const parte = await paginar((de, ate) =>
+              supabase
+                .from('audit_log')
+                .select('registro_id, dados_depois')
+                .eq('tabela', 'oportunidades')
+                .in('registro_id', lote)
+                .order('data_hora', { ascending: true })
+                .range(de, ate),
+            )
+            logs.push(...parte)
+          }
 
           const statusPorOportunidade = new Map<string, Set<string>>()
-          for (const log of logs ?? []) {
+          for (const log of logs) {
             const statusDepois = (log.dados_depois as Record<string, unknown> | null)?.status
             if (typeof statusDepois !== 'string') continue
             const conjunto = statusPorOportunidade.get(log.registro_id) ?? new Set<string>()
@@ -414,15 +466,21 @@ export default function PainelPage() {
         // oportunidade e criado_em da primeira interação vinculada a ela.
         let tempoMedioHoras: number | null = null
         if (ids.length > 0) {
-          const { data: interacoes, error: erroInteracoes } = await supabase
-            .from('interacoes')
-            .select('oportunidade_id, criado_em')
-            .in('oportunidade_id', ids)
-            .order('criado_em', { ascending: true })
-          if (erroInteracoes) throw erroInteracoes
+          const interacoes: { oportunidade_id: string | null; criado_em: string }[] = []
+          for (const lote of emLotes(ids, 60)) {
+            const parte = await paginar((de, ate) =>
+              supabase
+                .from('interacoes')
+                .select('oportunidade_id, criado_em')
+                .in('oportunidade_id', lote)
+                .order('criado_em', { ascending: true })
+                .range(de, ate),
+            )
+            interacoes.push(...parte)
+          }
 
           const primeiraPorOportunidade = new Map<string, string>()
-          for (const interacao of interacoes ?? []) {
+          for (const interacao of interacoes) {
             if (!interacao.oportunidade_id) continue
             if (!primeiraPorOportunidade.has(interacao.oportunidade_id)) {
               primeiraPorOportunidade.set(interacao.oportunidade_id, interacao.criado_em)
@@ -580,7 +638,7 @@ export default function PainelPage() {
             <p className="mt-3 font-mono text-2xl font-semibold text-primary">
               {taxaConversao === null ? '—' : `${taxaConversao.toFixed(1)}%`}
             </p>
-            <p className="mt-1 text-xs text-muted">Efetuados ÷ (Efetuados + Perdidos)</p>
+            <p className="mt-1 text-xs text-muted">Efetuados ÷ (Efetuados + Perdidos), dos pedidos criados no período</p>
           </div>
         </div>
 
