@@ -7,9 +7,11 @@
 //   1. nota  — custo médio do produto na hora da venda (nCMCUnitario), se for > 0
 //              e no máximo 1,5× o preço de venda (acima disso é custo distorcido
 //              por estoque negativo no Omie);
-//   2. ref   — custo de referência informado pelo gestor na tela;
-//   3. cmc   — custo médio atual do produto no estoque do Omie (mesma regra de 1,5×);
-//   4. crm   — último custo final informado por Compras no CRM (mesma regra);
+//   2. ref    — custo de referência informado pelo gestor na tela;
+//   3. compra — preço unitário da última compra do produto (NF de entrada, qualquer
+//               empresa), mesma regra de 1,5×;
+//   4. cmc    — custo médio atual do produto no estoque do Omie (mesma regra);
+//   5. crm    — último custo final informado por Compras no CRM (mesma regra);
 //   senão o item fica sem custo: entra no faturamento, não entra na margem.
 
 export const LIMITE_CUSTO = 1.5
@@ -44,10 +46,11 @@ export interface NotaVenda {
   vendedor_nome: string | null
 }
 
-export type OrigemCusto = 'nota' | 'ref' | 'cmc' | 'crm' | null
+export type OrigemCusto = 'nota' | 'ref' | 'compra' | 'cmc' | 'crm' | null
 
 export interface FontesCusto {
   referencia: Map<string, number> // chave do produto -> custo
+  compra: Map<number, number> // produto_omie_id -> preço unitário da última compra
   cmc: Map<number, number> // produto_omie_id -> custo médio atual
   crm: Map<number, number> // codigo_produto_omie -> último custo final do CRM
 }
@@ -73,6 +76,8 @@ export function custoDoItem(i: ItemVenda, fontes: FontesCusto): { unit: number; 
   const ref = fontes.referencia.get(chaveProduto(i))
   if (ref && ref > 0) return { unit: ref, origem: 'ref' }
   if (i.produto_omie_id) {
+    const compra = fontes.compra.get(i.produto_omie_id)
+    if (compra && dentro(compra, preco)) return { unit: compra, origem: 'compra' }
     const cmc = fontes.cmc.get(i.produto_omie_id)
     if (cmc && dentro(cmc, preco)) return { unit: cmc, origem: 'cmc' }
     const crm = fontes.crm.get(i.produto_omie_id)
@@ -360,6 +365,102 @@ export function porProduto(itens: ItemCalculado[]): LinhaProduto[] {
       origens: Array.from(origens),
     }))
     .sort((a, b) => b.faturado - a.faturado)
+}
+
+// ===== Compras (NF-e de entrada) =====
+
+export interface ItemCompra {
+  id: string
+  nota_id: string
+  empresa_id: string
+  data_emissao: string | null
+  parte_cnpj: string | null
+  parte_nome: string | null
+  produto_omie_id: number | null
+  produto_codigo: string | null
+  descricao: string | null
+  quantidade: number
+  valor_unitario: number
+  valor_total: number
+  cfop: string | null
+}
+
+// CFOP de compra: 1.1xx/2.1xx (compra para comercialização/industrialização) e
+// 1.4xx/2.4xx (compra com substituição tributária). Devoluções (x.2xx) ficam de fora.
+export const ehCfopCompra = (cfop: string | null) => /^[123]\.?[14]/.test((cfop ?? '').trim())
+
+// produto_omie_id -> preço unitário da compra mais recente.
+export function ultimaCompraPorProduto(itens: ItemCompra[]): Map<number, number> {
+  const r = new Map<number, number>()
+  for (const i of [...itens].sort((a, b) => ((a.data_emissao ?? '') < (b.data_emissao ?? '') ? -1 : 1))) {
+    if (i.produto_omie_id && Number(i.valor_unitario) > 0) r.set(i.produto_omie_id, Number(i.valor_unitario))
+  }
+  return r
+}
+
+export interface LinhaFornecedor {
+  chave: string
+  nome: string
+  cnpj: string | null
+  notas: number
+  valor: number
+  produtos: number
+  ultimaCompra: string | null
+  itens: ItemCompra[]
+}
+
+export function porFornecedor(itens: ItemCompra[]): LinhaFornecedor[] {
+  const mapa = new Map<string, LinhaFornecedor & { notasSet: Set<string>; prods: Set<string> }>()
+  for (const i of itens) {
+    const k = i.parte_cnpj ? `j:${i.parte_cnpj}` : `n:${(i.parte_nome ?? '').toUpperCase()}`
+    const l =
+      mapa.get(k) ??
+      { chave: k, nome: i.parte_nome ?? 'Sem fornecedor', cnpj: i.parte_cnpj, notas: 0, valor: 0, produtos: 0, ultimaCompra: null, itens: [], notasSet: new Set<string>(), prods: new Set<string>() }
+    l.itens.push(i)
+    l.valor += Number(i.valor_total)
+    l.notasSet.add(i.nota_id)
+    l.prods.add(i.produto_omie_id ? `p:${i.produto_omie_id}` : `d:${(i.descricao ?? '').toUpperCase()}`)
+    if (i.data_emissao && (!l.ultimaCompra || i.data_emissao > l.ultimaCompra)) l.ultimaCompra = i.data_emissao
+    mapa.set(k, l)
+  }
+  return Array.from(mapa.values())
+    .map(({ notasSet, prods, ...l }) => ({ ...l, notas: notasSet.size, produtos: prods.size }))
+    .sort((a, b) => b.valor - a.valor)
+}
+
+export interface LinhaProdutoComprado {
+  chave: string
+  descricao: string
+  quantidade: number
+  valor: number
+  precoMedio: number
+  precoMin: number
+  precoMax: number
+  ultimoPreco: number
+  ultimaData: string | null
+}
+
+export function produtosComprados(itens: ItemCompra[]): LinhaProdutoComprado[] {
+  const mapa = new Map<string, LinhaProdutoComprado>()
+  for (const i of [...itens].sort((a, b) => ((a.data_emissao ?? '') < (b.data_emissao ?? '') ? -1 : 1))) {
+    const k = i.produto_omie_id ? `p:${i.produto_omie_id}` : `d:${(i.descricao ?? '').toUpperCase()}`
+    const u = Number(i.valor_unitario)
+    const l =
+      mapa.get(k) ??
+      { chave: k, descricao: i.descricao ?? '(sem descrição)', quantidade: 0, valor: 0, precoMedio: 0, precoMin: Number.POSITIVE_INFINITY, precoMax: 0, ultimoPreco: 0, ultimaData: null }
+    l.quantidade += Number(i.quantidade)
+    l.valor += Number(i.valor_total)
+    if (u > 0) {
+      l.precoMin = Math.min(l.precoMin, u)
+      l.precoMax = Math.max(l.precoMax, u)
+      l.ultimoPreco = u
+      l.ultimaData = i.data_emissao
+    }
+    mapa.set(k, l)
+  }
+  return Array.from(mapa.values())
+    .map((l) => ({ ...l, precoMedio: l.quantidade > 0 ? l.valor / l.quantidade : 0, precoMin: Number.isFinite(l.precoMin) ? l.precoMin : 0 }))
+    .sort((a, b) => b.valor - a.valor)
 }
 
 // ===== Vendedores =====

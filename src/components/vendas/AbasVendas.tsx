@@ -7,7 +7,9 @@ import {
   baixarCsv,
   curvaABC,
   porProduto,
+  produtosComprados,
   type LinhaCliente,
+  type LinhaFornecedor,
   type LinhaNaoVendido,
   type LinhaParado,
   type LinhaProduto,
@@ -18,6 +20,7 @@ import {
 const ORIGEM_ROTULO: Record<string, string> = {
   nota: 'nota',
   ref: 'referência',
+  compra: 'última compra',
   cmc: 'custo médio atual',
   crm: 'CRM',
 }
@@ -63,7 +66,15 @@ const cabeca = 'bg-surface-alt text-left text-xs text-muted'
 
 // ===================== PRODUTOS =====================
 
-export function AbaProdutos({ linhas, totalFaturado }: { linhas: LinhaProduto[]; totalFaturado: number }) {
+export function AbaProdutos({
+  linhas,
+  totalFaturado,
+  precoCompra,
+}: {
+  linhas: LinhaProduto[]
+  totalFaturado: number
+  precoCompra: Map<number, number>
+}) {
   const [busca, setBusca] = useState('')
   const [ordem, setOrdem] = useState<'valor' | 'quantidade' | 'margem'>('valor')
   const [aberto, setAberto] = useState<string | null>(null)
@@ -79,7 +90,7 @@ export function AbaProdutos({ linhas, totalFaturado }: { linhas: LinhaProduto[];
   function exportar() {
     baixarCsv(
       'vendas-produtos',
-      ['Produto', 'Código', 'Quantidade', 'Faturado', '% do total', 'Preço médio', 'Preço mín.', 'Preço máx.', 'Custo médio', 'Margem %', 'Clientes', 'Vendas', 'Origem do custo'],
+      ['Produto', 'Código', 'Quantidade', 'Faturado', '% do total', 'Preço médio', 'Preço mín.', 'Preço máx.', 'Última compra (un.)', 'Custo médio', 'Margem %', 'Clientes', 'Vendas', 'Origem do custo'],
       visiveis.map((l) => [
         l.descricao,
         l.codigo,
@@ -89,6 +100,7 @@ export function AbaProdutos({ linhas, totalFaturado }: { linhas: LinhaProduto[];
         l.precoMedio,
         l.precoMin,
         l.precoMax,
+        l.produtoOmieId ? precoCompra.get(l.produtoOmieId) ?? null : null,
         l.custoMedio,
         l.margem,
         l.clientes,
@@ -121,6 +133,7 @@ export function AbaProdutos({ linhas, totalFaturado }: { linhas: LinhaProduto[];
               <th className={`${th} text-right`}>Faturado</th>
               <th className={`${th} text-right`}>% total</th>
               <th className={`${th} text-right`}>Preço médio</th>
+              <th className={`${th} text-right`}>Últ. compra</th>
               <th className={`${th} text-right`}>Custo médio</th>
               <th className={`${th} text-right`}>Margem</th>
               <th className={`${th} text-right`}>Clientes</th>
@@ -142,6 +155,9 @@ export function AbaProdutos({ linhas, totalFaturado }: { linhas: LinhaProduto[];
                   <td className={`${td} text-right font-mono text-primary`}>{formatarMoeda(l.faturado)}</td>
                   <td className={`${td} text-right text-muted`}>{totalFaturado ? ((l.faturado / totalFaturado) * 100).toFixed(1) : 0}%</td>
                   <td className={`${td} text-right font-mono`}>{formatarMoeda(l.precoMedio)}</td>
+                  <td className={`${td} text-right font-mono text-muted`}>
+                    {l.produtoOmieId && precoCompra.get(l.produtoOmieId) ? formatarMoeda(precoCompra.get(l.produtoOmieId) as number) : '—'}
+                  </td>
                   <td className={`${td} text-right font-mono`} title={origensTxt(l.origens)}>
                     {l.custoMedio !== null ? formatarMoeda(l.custoMedio) : '—'}
                   </td>
@@ -150,7 +166,7 @@ export function AbaProdutos({ linhas, totalFaturado }: { linhas: LinhaProduto[];
                 </tr>
                 {aberto === l.chave && (
                   <tr className="bg-white/5">
-                    <td colSpan={9} className="px-4 py-3">
+                    <td colSpan={10} className="px-4 py-3">
                       <p className="mb-1 text-xs text-muted">
                         Quem comprou{l.origens.length > 0 && ` · custo vindo de: ${origensTxt(l.origens)}`}
                       </p>
@@ -173,7 +189,7 @@ export function AbaProdutos({ linhas, totalFaturado }: { linhas: LinhaProduto[];
             ))}
             {visiveis.length === 0 && (
               <tr>
-                <td colSpan={9} className="px-3 py-6 text-center text-muted">
+                <td colSpan={10} className="px-3 py-6 text-center text-muted">
                   Nenhuma venda no período.
                 </td>
               </tr>
@@ -784,6 +800,138 @@ export function AbaParados({ linhas }: { linhas: LinhaParado[] }) {
               <tr>
                 <td colSpan={8} className="px-3 py-6 text-center text-muted">
                   Nenhum cliente nessa situação.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+// ===================== FORNECEDORES =====================
+
+export function AbaFornecedores({ linhas }: { linhas: LinhaFornecedor[] }) {
+  const [busca, setBusca] = useState('')
+  const [aberto, setAberto] = useState<string | null>(null)
+  const total = linhas.reduce((s, l) => s + l.valor, 0)
+  const visiveis = useMemo(() => {
+    const t = busca.trim().toUpperCase()
+    return t ? linhas.filter((l) => l.nome.toUpperCase().includes(t)) : linhas
+  }, [linhas, busca])
+
+  function exportar() {
+    baixarCsv(
+      'compras-fornecedores',
+      ['Fornecedor', 'CNPJ', 'Notas', 'Valor comprado', '% do total', 'Produtos diferentes', 'Última compra'],
+      visiveis.map((l) => [
+        l.nome,
+        l.cnpj ? formatarCnpjInput(l.cnpj) : null,
+        l.notas,
+        l.valor,
+        total ? (l.valor / total) * 100 : 0,
+        l.produtos,
+        l.ultimaCompra ? formatarDataSomente(l.ultimaCompra) : null,
+      ]),
+    )
+  }
+
+  return (
+    <div>
+      <p className="mb-3 text-xs text-muted">
+        Fonte: notas fiscais de entrada do Omie com CFOP de compra, sem canceladas e devoluções. Valor dos produtos (sem frete e impostos destacados).
+      </p>
+      <div className="mb-4 grid gap-3 sm:grid-cols-3">
+        <div className="rounded-lg border border-white/10 bg-surface p-3">
+          <p className="text-xs uppercase tracking-wide text-muted">Comprado no período</p>
+          <p className="font-mono text-xl font-semibold text-primary">{formatarMoeda(total)}</p>
+        </div>
+        <div className="rounded-lg border border-white/10 bg-surface p-3">
+          <p className="text-xs uppercase tracking-wide text-muted">Fornecedores</p>
+          <p className="font-mono text-xl font-semibold text-primary">{linhas.length}</p>
+        </div>
+        <div className="rounded-lg border border-white/10 bg-surface p-3">
+          <p className="text-xs uppercase tracking-wide text-muted">Notas de compra</p>
+          <p className="font-mono text-xl font-semibold text-primary">{linhas.reduce((s, l) => s + l.notas, 0)}</p>
+        </div>
+      </div>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Busca valor={busca} onChange={setBusca} placeholder="Buscar fornecedor" />
+        <span className="ml-auto" />
+        <BotaoExportar onClick={exportar} />
+      </div>
+      <div className={caixa}>
+        <table className={tabela}>
+          <thead className={cabeca}>
+            <tr>
+              <th className={th}>Fornecedor</th>
+              <th className={`${th} text-right`}>Notas</th>
+              <th className={`${th} text-right`}>Comprado</th>
+              <th className={`${th} text-right`}>% total</th>
+              <th className={`${th} text-right`}>Produtos</th>
+              <th className={`${th} text-right`}>Última compra</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visiveis.map((l) => {
+              const produtos = aberto === l.chave ? produtosComprados(l.itens) : []
+              return (
+                <Fragment key={l.chave}>
+                  <tr className="cursor-pointer border-t border-white/10 hover:bg-white/5" onClick={() => setAberto(aberto === l.chave ? null : l.chave)}>
+                    <td className={td}>
+                      <span className="text-primary">{l.nome}</span>
+                      <span className="block text-xs text-muted">{l.cnpj ? formatarCnpjInput(l.cnpj) : 's/ CNPJ'}</span>
+                    </td>
+                    <td className={`${td} text-right`}>{l.notas}</td>
+                    <td className={`${td} text-right font-mono text-primary`}>{formatarMoeda(l.valor)}</td>
+                    <td className={`${td} text-right text-muted`}>{total ? ((l.valor / total) * 100).toFixed(1) : 0}%</td>
+                    <td className={`${td} text-right`}>{l.produtos}</td>
+                    <td className={`${td} text-right text-muted`}>{l.ultimaCompra ? formatarDataSomente(l.ultimaCompra) : '—'}</td>
+                  </tr>
+                  {aberto === l.chave && (
+                    <tr className="bg-white/5">
+                      <td colSpan={6} className="px-4 py-3">
+                        <p className="mb-1 text-xs text-muted">O que compramos deste fornecedor no período</p>
+                        <table className="w-full text-xs">
+                          <thead className="text-left text-muted">
+                            <tr>
+                              <th className="py-1">Produto</th>
+                              <th className="py-1 text-right">Qtd.</th>
+                              <th className="py-1 text-right">Valor</th>
+                              <th className="py-1 text-right">Preço médio</th>
+                              <th className="py-1 text-right">Mín. – máx.</th>
+                              <th className="py-1 text-right">Último preço</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {produtos.map((p) => (
+                              <tr key={p.chave} className="text-primary/90">
+                                <td className="py-0.5">{p.descricao}</td>
+                                <td className="py-0.5 text-right font-mono">{qtdTxt(p.quantidade)}</td>
+                                <td className="py-0.5 text-right font-mono">{formatarMoeda(p.valor)}</td>
+                                <td className="py-0.5 text-right font-mono">{formatarMoeda(p.precoMedio)}</td>
+                                <td className="py-0.5 text-right font-mono text-muted">
+                                  {formatarMoeda(p.precoMin)} – {formatarMoeda(p.precoMax)}
+                                </td>
+                                <td className="py-0.5 text-right font-mono">
+                                  {formatarMoeda(p.ultimoPreco)}
+                                  {p.ultimaData && <span className="text-muted"> ({formatarDataSomente(p.ultimaData)})</span>}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              )
+            })}
+            {visiveis.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-3 py-6 text-center text-muted">
+                  Nenhuma compra no período.
                 </td>
               </tr>
             )}
