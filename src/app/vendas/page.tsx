@@ -142,7 +142,7 @@ export default function VendasPage() {
           const resumo =
             passo.referencia === 'custos'
               ? `${j.produtos} produtos (${j.com_custo} com custo)`
-              : `${j.vendas_consideradas} vendas · ${formatarMoeda(j.valor_vendas)} · ${j.notas} notas no total`
+              : `${j.vendas_consideradas} vendas · ${formatarMoeda(j.valor_vendas)} · custo ${formatarMoeda(j.custo_vendas ?? 0)} (${j.itens_venda_com_custo ?? 0}/${j.itens_venda ?? 0} itens com custo) · ${j.notas} notas no total`
           setLog((l) => [...l.slice(0, -1), `✓ ${rotulo}: ${resumo}`])
         } catch (e) {
           setLog((l) => [...l.slice(0, -1), `✗ ${rotulo}: ${e instanceof Error ? e.message : 'erro'}`])

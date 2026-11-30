@@ -210,6 +210,8 @@ export async function POST(request: Request) {
         valor_unitario: it.valorUnitario,
         valor_total: it.valorTotal,
         desconto: it.desconto,
+        custo_unitario: it.custoUnitario,
+        custo_total: it.custoTotal,
         importado_em: new Date().toISOString(),
       }))
     })
@@ -234,6 +236,9 @@ export async function POST(request: Request) {
       valor_vendas: Math.round(consideradas.reduce((s, l) => s + l.nota.valorTotal, 0) * 100) / 100,
       itens: itensLinhas.length,
       itens_sem_codigo_produto: itensLinhas.filter((i) => !i.produto_omie_id).length,
+      itens_venda: itensLinhas.filter((i) => i.considerar).length,
+      itens_venda_com_custo: itensLinhas.filter((i) => i.considerar && i.custo_total > 0).length,
+      custo_vendas: Math.round(itensLinhas.filter((i) => i.considerar).reduce((s, i) => s + i.custo_total, 0) * 100) / 100,
       notas_sem_cliente: lidas.filter((l) => !l.nota.parte.cnpj && !l.nota.parte.omieId).length,
       exemplo: primeiraSaida ? estruturaExemplo(primeiraSaida) : null,
     })
