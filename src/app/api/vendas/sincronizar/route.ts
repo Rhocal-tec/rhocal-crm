@@ -16,7 +16,7 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 const BASE = 'https://app.omie.com.br/api/v1'
-const MAX_PAGINAS = 20
+const MAX_PAGINAS = 40
 const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 async function chamar(cred: CredenciaisOmie, endpoint: string, call: string, param: Obj): Promise<Obj> {
@@ -209,7 +209,10 @@ export async function POST(request: Request) {
             atualizado_em: new Date().toISOString(),
           })
         }
-        if (produtos.length < 100) break
+        // O Omie pode devolver menos que o pedido por página (ex.: 50): para só
+        // quando a página vier vazia ou já tiver lido o total informado.
+        const total = num(r.nTotRegistros ?? r.total_de_registros)
+        if (produtos.length === 0 || (total > 0 && linhas.length >= total)) break
       }
       for (const lote of emLotes(linhas, 500)) {
         const { error } = await supabase.from('produtos_custo').upsert(lote, { onConflict: 'empresa_id,produto_omie_id' })
