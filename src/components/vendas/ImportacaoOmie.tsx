@@ -39,13 +39,6 @@ interface NotaResumo {
   valor_total: number
 }
 
-interface ItemResumo {
-  empresa_id: string
-  data_emissao: string | null
-  valor_total: number
-  custo_total: number
-}
-
 interface SyncRow {
   empresa_id: string
   referencia: string
@@ -61,11 +54,6 @@ interface Celula {
   canceladas: number
   entreEmpresas: number
   entradas: number
-  custo: number
-  valorItens: number
-  itens: number
-  itensComCusto: number
-  valorComCusto: number
 }
 
 export function ImportacaoOmie({ onImportado }: { onImportado: () => void }) {
@@ -73,7 +61,6 @@ export function ImportacaoOmie({ onImportado }: { onImportado: () => void }) {
   const [supabase] = useState(() => createClient())
 
   const [notas, setNotas] = useState<NotaResumo[]>([])
-  const [itensVenda, setItensVenda] = useState<ItemResumo[]>([])
   const [syncs, setSyncs] = useState<SyncRow[]>([])
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState<string | null>(null)
@@ -90,7 +77,7 @@ export function ImportacaoOmie({ onImportado }: { onImportado: () => void }) {
     setCarregando(true)
     setErro(null)
     try {
-      const [listaNotas, listaItens, { data: listaSync, error: erroSync }] = await Promise.all([
+      const [listaNotas, { data: listaSync, error: erroSync }] = await Promise.all([
         paginar<NotaResumo>((de, ate) =>
           supabase
             .from('vendas_notas')
@@ -99,20 +86,10 @@ export function ImportacaoOmie({ onImportado }: { onImportado: () => void }) {
             .order('id')
             .range(de, ate),
         ),
-        paginar<ItemResumo>((de, ate) =>
-          supabase
-            .from('vendas_notas_itens')
-            .select('empresa_id, data_emissao, valor_total, custo_total')
-            .eq('considerar', true)
-            .gte('data_emissao', `${INICIO_HISTORICO}-01`)
-            .order('id')
-            .range(de, ate),
-        ),
         supabase.from('vendas_sync').select('empresa_id, referencia, notas, itens, erro, sincronizado_em'),
       ])
       if (erroSync) throw new Error(erroSync.message)
       setNotas(listaNotas)
-      setItensVenda(listaItens)
       setSyncs(listaSync ?? [])
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Erro ao carregar.'
@@ -194,11 +171,6 @@ export function ImportacaoOmie({ onImportado }: { onImportado: () => void }) {
       canceladas: 0,
       entreEmpresas: 0,
       entradas: 0,
-      custo: 0,
-      valorItens: 0,
-      itens: 0,
-      itensComCusto: 0,
-      valorComCusto: 0,
     })
     const g = new Map<string, Celula>()
     for (const n of notas) {
@@ -214,21 +186,8 @@ export function ImportacaoOmie({ onImportado }: { onImportado: () => void }) {
       if (n.tipo === 'entrada') c.entradas++
       g.set(chave, c)
     }
-    for (const i of itensVenda) {
-      if (!i.data_emissao) continue
-      const chave = `${i.empresa_id}|${i.data_emissao.slice(0, 7)}`
-      const c = g.get(chave) ?? vazia()
-      c.itens++
-      c.valorItens += Number(i.valor_total)
-      if (Number(i.custo_total) > 0) {
-        c.itensComCusto++
-        c.custo += Number(i.custo_total)
-        c.valorComCusto += Number(i.valor_total)
-      }
-      g.set(chave, c)
-    }
     return g
-  }, [notas, itensVenda])
+  }, [notas])
 
   const syncDe = (empresaId: string, referencia: string) =>
     syncs.find((s) => s.empresa_id === empresaId && s.referencia === referencia)
@@ -310,17 +269,6 @@ export function ImportacaoOmie({ onImportado }: { onImportado: () => void }) {
                                 {c.canceladas > 0 && ` · ${c.canceladas} canc.`}
                                 {c.entreEmpresas > 0 && ` · ${c.entreEmpresas} entre empresas`}
                               </span>
-                              {c.itens > 0 && (
-                                <span className="block text-xs text-muted">
-                                  custo {formatarMoeda(c.custo)}
-                                  {c.valorComCusto > 0 &&
-                                    ` · margem ${(((c.valorComCusto - c.custo) / c.valorComCusto) * 100).toFixed(1)}%`}
-                                  <span className={c.itensComCusto < c.itens ? ' text-amber-300' : ''}>
-                                    {' '}
-                                    ({c.itensComCusto}/{c.itens} itens c/ custo)
-                                  </span>
-                                </span>
-                              )}
                             </>
                           ) : (
                             <span className="text-xs text-muted">{s ? 'sem notas' : 'não importado'}</span>
