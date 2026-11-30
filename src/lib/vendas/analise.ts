@@ -1,0 +1,519 @@
+// Relatório de Vendas — cálculos (sem acesso ao banco: recebe as linhas já carregadas).
+//
+// Venda = item de NF-e de saída "considerar" (sem cancelada, devolução e notas
+// entre RHOCAL e MATSEG), importado do Omie em vendas_notas_itens.
+//
+// Custo de cada item, nesta ordem:
+//   1. nota  — custo médio do produto na hora da venda (nCMCUnitario), se for > 0
+//              e no máximo 1,5× o preço de venda (acima disso é custo distorcido
+//              por estoque negativo no Omie);
+//   2. ref   — custo de referência informado pelo gestor na tela;
+//   3. cmc   — custo médio atual do produto no estoque do Omie (mesma regra de 1,5×);
+//   4. crm   — último custo final informado por Compras no CRM (mesma regra);
+//   senão o item fica sem custo: entra no faturamento, não entra na margem.
+
+export const LIMITE_CUSTO = 1.5
+
+export interface ItemVenda {
+  id: string
+  nota_id: string
+  empresa_id: string
+  data_emissao: string | null
+  parte_omie_id: number | null
+  parte_cnpj: string | null
+  parte_nome: string | null
+  produto_omie_id: number | null
+  produto_codigo: string | null
+  descricao: string | null
+  quantidade: number
+  valor_unitario: number
+  valor_total: number
+  custo_unitario: number
+}
+
+export interface NotaVenda {
+  id: string
+  empresa_id: string
+  data_emissao: string | null
+  numero: string | null
+  valor_total: number
+  parte_omie_id: number | null
+  parte_cnpj: string | null
+  parte_nome: string | null
+}
+
+export type OrigemCusto = 'nota' | 'ref' | 'cmc' | 'crm' | null
+
+export interface FontesCusto {
+  referencia: Map<string, number> // chave do produto -> custo
+  cmc: Map<number, number> // produto_omie_id -> custo médio atual
+  crm: Map<number, number> // codigo_produto_omie -> último custo final do CRM
+}
+
+export function chaveProduto(i: { produto_omie_id: number | null; produto_codigo: string | null; descricao: string | null }): string {
+  if (i.produto_omie_id) return `p:${i.produto_omie_id}`
+  if (i.produto_codigo) return `c:${i.produto_codigo}`
+  return `d:${(i.descricao ?? '').trim().toUpperCase()}`
+}
+
+export function chaveCliente(x: { parte_omie_id: number | null; parte_cnpj: string | null; parte_nome: string | null }): string {
+  if (x.parte_cnpj) return `j:${x.parte_cnpj}`
+  if (x.parte_omie_id) return `o:${x.parte_omie_id}`
+  return `n:${(x.parte_nome ?? 'Sem cliente').trim().toUpperCase()}`
+}
+
+const dentro = (custo: number, preco: number) => custo > 0 && (preco <= 0 || custo <= preco * LIMITE_CUSTO)
+
+export function custoDoItem(i: ItemVenda, fontes: FontesCusto): { unit: number; origem: OrigemCusto } {
+  const preco = Number(i.valor_unitario)
+  const nota = Number(i.custo_unitario)
+  if (dentro(nota, preco)) return { unit: nota, origem: 'nota' }
+  const ref = fontes.referencia.get(chaveProduto(i))
+  if (ref && ref > 0) return { unit: ref, origem: 'ref' }
+  if (i.produto_omie_id) {
+    const cmc = fontes.cmc.get(i.produto_omie_id)
+    if (cmc && dentro(cmc, preco)) return { unit: cmc, origem: 'cmc' }
+    const crm = fontes.crm.get(i.produto_omie_id)
+    if (crm && dentro(crm, preco)) return { unit: crm, origem: 'crm' }
+  }
+  return { unit: 0, origem: null }
+}
+
+export interface ItemCalculado extends ItemVenda {
+  custo: number // total do item (0 se sem custo)
+  origem: OrigemCusto
+  custoSuspeito: boolean // custo da nota existia, mas fora do limite
+}
+
+export function calcularItens(itens: ItemVenda[], fontes: FontesCusto): ItemCalculado[] {
+  return itens.map((i) => {
+    const c = custoDoItem(i, fontes)
+    const nota = Number(i.custo_unitario)
+    return {
+      ...i,
+      custo: c.unit * Number(i.quantidade),
+      origem: c.origem,
+      custoSuspeito: nota > 0 && !dentro(nota, Number(i.valor_unitario)),
+    }
+  })
+}
+
+// ===== Período =====
+
+export type PresetPeriodo = 'mes_atual' | 'mes_anterior' | 'mes' | 'ultimos_3' | 'ano' | 'personalizado'
+
+export interface Periodo {
+  de: string // AAAA-MM-DD (inclusive)
+  ate: string // AAAA-MM-DD (inclusive)
+}
+
+const iso = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+export function periodoDoMes(ref: string): Periodo {
+  const [a, m] = ref.split('-').map(Number)
+  return { de: iso(new Date(a, m - 1, 1)), ate: iso(new Date(a, m, 0)) }
+}
+
+export function calcularPeriodo(preset: PresetPeriodo, mesEscolhido: string, de: string, ate: string): Periodo {
+  const hoje = new Date()
+  const refAtual = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`
+  if (preset === 'mes_atual') return periodoDoMes(refAtual)
+  if (preset === 'mes_anterior') {
+    const d = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1)
+    return periodoDoMes(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+  }
+  if (preset === 'mes') return periodoDoMes(mesEscolhido || refAtual)
+  if (preset === 'ultimos_3') {
+    return { de: iso(new Date(hoje.getFullYear(), hoje.getMonth() - 2, 1)), ate: iso(new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0)) }
+  }
+  if (preset === 'ano') return { de: `${hoje.getFullYear()}-01-01`, ate: `${hoje.getFullYear()}-12-31` }
+  return { de: de || iso(hoje), ate: ate || iso(hoje) }
+}
+
+// Período imediatamente anterior, do mesmo tamanho (mês inteiro vira o mês anterior).
+export function periodoAnterior(p: Periodo): Periodo {
+  const [a1, m1, d1] = p.de.split('-').map(Number)
+  const [a2, m2, d2] = p.ate.split('-').map(Number)
+  const ini = new Date(a1, m1 - 1, d1)
+  const fim = new Date(a2, m2 - 1, d2)
+  const mesInteiro = d1 === 1 && new Date(a2, m2, 0).getDate() === d2
+  if (mesInteiro) {
+    const meses = (a2 - a1) * 12 + (m2 - m1) + 1
+    return { de: iso(new Date(a1, m1 - 1 - meses, 1)), ate: iso(new Date(a1, m1 - 1, 0)) }
+  }
+  const dias = Math.round((fim.getTime() - ini.getTime()) / 86_400_000) + 1
+  return { de: iso(new Date(a1, m1 - 1, d1 - dias)), ate: iso(new Date(a1, m1 - 1, d1 - 1)) }
+}
+
+export const noPeriodo = (data: string | null, p: Periodo) => !!data && data >= p.de && data <= p.ate
+
+// ===== Resumo =====
+
+export interface Resumo {
+  faturado: number
+  vendas: number
+  ticket: number
+  clientes: number
+  valorItens: number
+  valorComCusto: number
+  custo: number
+  lucro: number
+  margem: number | null
+  cobertura: number | null
+}
+
+export function resumir(notas: NotaVenda[], itens: ItemCalculado[]): Resumo {
+  const faturado = notas.reduce((s, n) => s + Number(n.valor_total), 0)
+  const clientes = new Set(notas.map(chaveCliente)).size
+  const valorItens = itens.reduce((s, i) => s + Number(i.valor_total), 0)
+  const comCusto = itens.filter((i) => i.origem)
+  const valorComCusto = comCusto.reduce((s, i) => s + Number(i.valor_total), 0)
+  const custo = comCusto.reduce((s, i) => s + i.custo, 0)
+  return {
+    faturado,
+    vendas: notas.length,
+    ticket: notas.length ? faturado / notas.length : 0,
+    clientes,
+    valorItens,
+    valorComCusto,
+    custo,
+    lucro: valorComCusto - custo,
+    margem: valorComCusto > 0 ? ((valorComCusto - custo) / valorComCusto) * 100 : null,
+    cobertura: valorItens > 0 ? (valorComCusto / valorItens) * 100 : null,
+  }
+}
+
+// ===== Clientes =====
+
+export interface LinhaCliente {
+  chave: string
+  nome: string
+  cnpj: string | null
+  vendas: number
+  faturado: number
+  ticket: number
+  margem: number | null
+  ultimaCompra: string | null
+  produtos: number
+  itens: ItemCalculado[]
+}
+
+export function porCliente(notas: NotaVenda[], itens: ItemCalculado[]): LinhaCliente[] {
+  const mapa = new Map<string, LinhaCliente & { valorComCusto: number; custo: number; prods: Set<string> }>()
+  for (const n of notas) {
+    const k = chaveCliente(n)
+    const l =
+      mapa.get(k) ??
+      {
+        chave: k,
+        nome: n.parte_nome ?? 'Sem cliente',
+        cnpj: n.parte_cnpj,
+        vendas: 0,
+        faturado: 0,
+        ticket: 0,
+        margem: null,
+        ultimaCompra: null,
+        produtos: 0,
+        itens: [],
+        valorComCusto: 0,
+        custo: 0,
+        prods: new Set<string>(),
+      }
+    l.vendas++
+    l.faturado += Number(n.valor_total)
+    if (n.data_emissao && (!l.ultimaCompra || n.data_emissao > l.ultimaCompra)) l.ultimaCompra = n.data_emissao
+    mapa.set(k, l)
+  }
+  for (const i of itens) {
+    const l = mapa.get(chaveCliente(i))
+    if (!l) continue
+    l.itens.push(i)
+    l.prods.add(chaveProduto(i))
+    if (i.origem) {
+      l.valorComCusto += Number(i.valor_total)
+      l.custo += i.custo
+    }
+  }
+  return Array.from(mapa.values())
+    .map((l) => ({
+      chave: l.chave,
+      nome: l.nome,
+      cnpj: l.cnpj,
+      vendas: l.vendas,
+      faturado: l.faturado,
+      ticket: l.vendas ? l.faturado / l.vendas : 0,
+      margem: l.valorComCusto > 0 ? ((l.valorComCusto - l.custo) / l.valorComCusto) * 100 : null,
+      ultimaCompra: l.ultimaCompra,
+      produtos: l.prods.size,
+      itens: l.itens,
+    }))
+    .sort((a, b) => b.faturado - a.faturado)
+}
+
+// ===== Produtos =====
+
+export interface LinhaProduto {
+  chave: string
+  produtoOmieId: number | null
+  codigo: string | null
+  descricao: string
+  quantidade: number
+  faturado: number
+  precoMedio: number
+  precoMin: number
+  precoMax: number
+  custoMedio: number | null
+  margem: number | null
+  clientes: number
+  vendas: number
+  origens: OrigemCusto[]
+  semCusto: number // valor vendido sem custo
+  suspeito: boolean
+  custoNotaSuspeito: number | null
+  itens: ItemCalculado[]
+}
+
+export function porProduto(itens: ItemCalculado[]): LinhaProduto[] {
+  const mapa = new Map<
+    string,
+    {
+      linha: LinhaProduto
+      valorComCusto: number
+      custo: number
+      qtdComCusto: number
+      clientes: Set<string>
+      notas: Set<string>
+      origens: Set<OrigemCusto>
+    }
+  >()
+  for (const i of itens) {
+    const k = chaveProduto(i)
+    let a = mapa.get(k)
+    if (!a) {
+      a = {
+        linha: {
+          chave: k,
+          produtoOmieId: i.produto_omie_id,
+          codigo: i.produto_codigo,
+          descricao: i.descricao ?? '(sem descrição)',
+          quantidade: 0,
+          faturado: 0,
+          precoMedio: 0,
+          precoMin: Number.POSITIVE_INFINITY,
+          precoMax: 0,
+          custoMedio: null,
+          margem: null,
+          clientes: 0,
+          vendas: 0,
+          origens: [],
+          semCusto: 0,
+          suspeito: false,
+          custoNotaSuspeito: null,
+          itens: [],
+        },
+        valorComCusto: 0,
+        custo: 0,
+        qtdComCusto: 0,
+        clientes: new Set(),
+        notas: new Set(),
+        origens: new Set(),
+      }
+      mapa.set(k, a)
+    }
+    const l = a.linha
+    const qtd = Number(i.quantidade)
+    const unit = Number(i.valor_unitario)
+    l.itens.push(i)
+    l.quantidade += qtd
+    l.faturado += Number(i.valor_total)
+    if (unit > 0) {
+      l.precoMin = Math.min(l.precoMin, unit)
+      l.precoMax = Math.max(l.precoMax, unit)
+    }
+    a.clientes.add(chaveCliente(i))
+    a.notas.add(i.nota_id)
+    if (i.origem) {
+      a.valorComCusto += Number(i.valor_total)
+      a.custo += i.custo
+      a.qtdComCusto += qtd
+      a.origens.add(i.origem)
+    } else {
+      l.semCusto += Number(i.valor_total)
+    }
+    if (i.custoSuspeito) {
+      l.suspeito = true
+      l.custoNotaSuspeito = Number(i.custo_unitario)
+    }
+  }
+  return Array.from(mapa.values())
+    .map(({ linha, valorComCusto, custo, qtdComCusto, clientes, notas, origens }) => ({
+      ...linha,
+      precoMedio: linha.quantidade > 0 ? linha.faturado / linha.quantidade : 0,
+      precoMin: Number.isFinite(linha.precoMin) ? linha.precoMin : 0,
+      custoMedio: qtdComCusto > 0 ? custo / qtdComCusto : null,
+      margem: valorComCusto > 0 ? ((valorComCusto - custo) / valorComCusto) * 100 : null,
+      clientes: clientes.size,
+      vendas: notas.size,
+      origens: Array.from(origens),
+    }))
+    .sort((a, b) => b.faturado - a.faturado)
+}
+
+// ===== Curva ABC =====
+
+export interface LinhaABC {
+  chave: string
+  nome: string
+  valor: number
+  pct: number
+  acumulado: number
+  classe: 'A' | 'B' | 'C'
+}
+
+export function curvaABC(linhas: { chave: string; nome: string; valor: number }[]): LinhaABC[] {
+  const total = linhas.reduce((s, l) => s + l.valor, 0)
+  let acc = 0
+  return [...linhas]
+    .sort((a, b) => b.valor - a.valor)
+    .map((l) => {
+      const pct = total > 0 ? (l.valor / total) * 100 : 0
+      const antes = acc
+      acc += pct
+      const classe: 'A' | 'B' | 'C' = antes < 80 ? 'A' : antes < 95 ? 'B' : 'C'
+      return { ...l, pct, acumulado: acc, classe }
+    })
+}
+
+// ===== Orçado e não vendido (CRM) =====
+
+export interface PedidoCRM {
+  id: string
+  numero: number
+  empresa_id: string | null
+  status: string
+  criado_em: string
+  motivo_perda: string | null
+  cliente_nome: string
+}
+
+export interface ItemCRM {
+  pedido_id: string
+  descricao: string
+  codigo_produto_omie: number | null
+  quantidade: number
+  preco_venda: number | null
+}
+
+export interface LinhaNaoVendido {
+  chave: string
+  descricao: string
+  vezesOrcado: number
+  vezesNaoVendido: number
+  vezesVendido: number
+  conversao: number
+  quantidadePerdida: number
+  valorPerdido: number
+  motivos: { motivo: string; qtd: number }[]
+  pedidos: { numero: number; cliente: string; motivo: string; valor: number }[]
+}
+
+export const motivoCurto = (m: string | null) => (m ?? '').split('—')[0]?.trim() || 'Sem motivo'
+
+export function orcadoNaoVendido(
+  pedidos: PedidoCRM[],
+  itens: ItemCRM[],
+  efetuados: Set<string>,
+): { linhas: LinhaNaoVendido[]; motivos: { motivo: string; qtd: number; valor: number }[]; valorTotal: number; pedidosPerdidos: number } {
+  const pedidoPorId = new Map(pedidos.map((p) => [p.id, p]))
+  const perdido = (p: PedidoCRM) => !efetuados.has(p.id) && (p.status === 'PERDIDO' || p.status === 'ARQUIVADO')
+  const mapa = new Map<string, LinhaNaoVendido & { orc: Set<string>; nv: Set<string>; vd: Set<string>; mot: Map<string, number> }>()
+  const motivosGerais = new Map<string, { qtd: number; valor: number; pedidos: Set<string> }>()
+  const pedidosPerdidos = new Set<string>()
+  let valorTotal = 0
+
+  for (const i of itens) {
+    const p = pedidoPorId.get(i.pedido_id)
+    if (!p) continue
+    const k = i.codigo_produto_omie ? `p:${i.codigo_produto_omie}` : `d:${i.descricao.trim().toUpperCase()}`
+    const l =
+      mapa.get(k) ??
+      {
+        chave: k,
+        descricao: i.descricao,
+        vezesOrcado: 0,
+        vezesNaoVendido: 0,
+        vezesVendido: 0,
+        conversao: 0,
+        quantidadePerdida: 0,
+        valorPerdido: 0,
+        motivos: [],
+        pedidos: [],
+        orc: new Set<string>(),
+        nv: new Set<string>(),
+        vd: new Set<string>(),
+        mot: new Map<string, number>(),
+      }
+    l.orc.add(p.id)
+    if (efetuados.has(p.id)) l.vd.add(p.id)
+    if (perdido(p)) {
+      const valor = Number(i.preco_venda ?? 0) * Number(i.quantidade)
+      const motivo = motivoCurto(p.motivo_perda)
+      l.nv.add(p.id)
+      l.quantidadePerdida += Number(i.quantidade)
+      l.valorPerdido += valor
+      l.mot.set(motivo, (l.mot.get(motivo) ?? 0) + 1)
+      l.pedidos.push({ numero: p.numero, cliente: p.cliente_nome, motivo, valor })
+      valorTotal += valor
+      pedidosPerdidos.add(p.id)
+      const mg = motivosGerais.get(motivo) ?? { qtd: 0, valor: 0, pedidos: new Set<string>() }
+      mg.pedidos.add(p.id)
+      mg.valor += valor
+      motivosGerais.set(motivo, mg)
+    }
+    mapa.set(k, l)
+  }
+
+  const linhas = Array.from(mapa.values())
+    .filter((l) => l.nv.size > 0)
+    .map((l) => ({
+      chave: l.chave,
+      descricao: l.descricao,
+      vezesOrcado: l.orc.size,
+      vezesNaoVendido: l.nv.size,
+      vezesVendido: l.vd.size,
+      conversao: l.orc.size ? (l.vd.size / l.orc.size) * 100 : 0,
+      quantidadePerdida: l.quantidadePerdida,
+      valorPerdido: l.valorPerdido,
+      motivos: Array.from(l.mot.entries())
+        .map(([motivo, qtd]) => ({ motivo, qtd }))
+        .sort((a, b) => b.qtd - a.qtd),
+      pedidos: l.pedidos,
+    }))
+    .sort((a, b) => b.valorPerdido - a.valorPerdido || b.vezesNaoVendido - a.vezesNaoVendido)
+
+  const motivos = Array.from(motivosGerais.entries())
+    .map(([motivo, m]) => ({ motivo, qtd: m.pedidos.size, valor: m.valor }))
+    .sort((a, b) => b.valor - a.valor)
+
+  return { linhas, motivos, valorTotal, pedidosPerdidos: pedidosPerdidos.size }
+}
+
+// ===== Exportar (CSV que o Excel abre direto) =====
+
+export function baixarCsv(nome: string, cabecalho: string[], linhas: (string | number | null)[][]) {
+  const esc = (v: string | number | null) => {
+    if (v === null || v === undefined) return ''
+    if (typeof v === 'number') return String(Math.round(v * 100) / 100).replace('.', ',')
+    return /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
+  }
+  const csv = '﻿' + [cabecalho, ...linhas].map((l) => l.map(esc).join(';')).join('\n')
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${nome}-${new Date().toISOString().slice(0, 10)}.csv`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}

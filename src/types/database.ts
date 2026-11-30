@@ -1437,6 +1437,39 @@ export interface Database {
         }
         Relationships: []
       }
+      produtos_custo_referencia: {
+        Row: {
+          id: string
+          chave: string
+          produto_omie_id: number | null
+          produto_codigo: string | null
+          descricao: string | null
+          custo: number
+          atualizado_por: string | null
+          atualizado_em: string
+        }
+        Insert: {
+          id?: string
+          chave: string
+          produto_omie_id?: number | null
+          produto_codigo?: string | null
+          descricao?: string | null
+          custo: number
+          atualizado_por?: string | null
+          atualizado_em?: string
+        }
+        Update: {
+          id?: string
+          chave?: string
+          produto_omie_id?: number | null
+          produto_codigo?: string | null
+          descricao?: string | null
+          custo?: number
+          atualizado_por?: string | null
+          atualizado_em?: string
+        }
+        Relationships: []
+      }
       vendas_notas: {
         Row: {
           id: string
