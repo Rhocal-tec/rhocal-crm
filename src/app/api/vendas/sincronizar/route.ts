@@ -38,6 +38,51 @@ function emLotes<T>(itens: T[], tamanho: number): T[][] {
   return r
 }
 
+const fmt = (d: Date) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`
+
+// Vendedor de cada pedido de venda (informacoes_adicionais.codVend), lendo os
+// pedidos incluídos do 3º mês anterior até o fim do mês das notas. Pedidos mais
+// antigos que isso ficam sem vendedor (a tela usa o vendedor do CRM, se houver).
+async function vendedoresDosPedidos(
+  cred: CredenciaisOmie,
+  referencia: string,
+  pedidosBuscados: Set<number>,
+): Promise<Map<number, number>> {
+  const r = new Map<number, number>()
+  if (pedidosBuscados.size === 0) return r
+  const [a, m] = referencia.split('-').map(Number)
+  const base: Obj = {
+    registros_por_pagina: 100,
+    apenas_importado_api: 'N',
+    filtrar_apenas_inclusao: 'S',
+    filtrar_por_data_de: fmt(new Date(a, m - 4, 1)),
+    filtrar_por_data_ate: fmt(new Date(a, m, 0)),
+  }
+  for (let pagina = 1; pagina <= 8; pagina++) {
+    const resp = await chamar(cred, 'produtos/pedido', 'ListarPedidos', { ...base, pagina })
+    for (const p of lista(resp.pedido_venda_produto)) {
+      const codigo = num(obj(p.cabecalho).codigo_pedido)
+      const vend = num(obj(p.informacoes_adicionais).codVend)
+      if (codigo > 0 && vend > 0) r.set(codigo, vend)
+    }
+    if (Array.from(pedidosBuscados).every((id) => r.has(id))) break
+    if (pagina >= num(resp.total_de_paginas)) break
+  }
+  return r
+}
+
+async function nomesVendedores(cred: CredenciaisOmie): Promise<Map<number, string>> {
+  const r = new Map<number, string>()
+  const resp = await chamar(cred, 'geral/vendedores', 'ListarVendedores', { pagina: 1, registros_por_pagina: 200 })
+  const listaV = lista(resp.cadastros ?? resp.cadastro ?? resp.vendedores)
+  for (const v of listaV) {
+    const codigo = num(v.codigo ?? v.codVend ?? v.nCodVend)
+    const nome = typeof v.nome === 'string' ? v.nome.trim() : ''
+    if (codigo > 0 && nome) r.set(codigo, nome)
+  }
+  return r
+}
+
 function limitesDoMes(referencia: string): { de: string; ate: string } | null {
   const m = referencia.match(/^(\d{4})-(\d{2})$/)
   if (!m) return null
@@ -154,6 +199,20 @@ export async function POST(request: Request) {
       return { bruto, nota, intercompany, considerar, itens: lerItens(bruto) }
     })
 
+    // Vendedor (não interrompe a importação se o Omie recusar).
+    let vendPorPedido = new Map<number, number>()
+    let nomesVend = new Map<number, string>()
+    let erroVendedor: string | null = null
+    try {
+      const pedidosBuscados = new Set(
+        lidas.filter((l) => l.nota.tipo === 'saida' && l.nota.pedidoOmieId).map((l) => l.nota.pedidoOmieId as number),
+      )
+      vendPorPedido = await vendedoresDosPedidos(cred, referencia, pedidosBuscados)
+      if (vendPorPedido.size > 0) nomesVend = await nomesVendedores(cred)
+    } catch (err) {
+      erroVendedor = err instanceof Error ? err.message : 'erro ao buscar vendedores'
+    }
+
     const idPorChave = new Map<string, string>()
     for (const lote of emLotes(lidas, 100)) {
       const { data, error } = await supabase
@@ -175,6 +234,11 @@ export async function POST(request: Request) {
             parte_cnpj: nota.parte.cnpj,
             parte_nome: nota.parte.nome,
             pedido_omie_id: nota.pedidoOmieId,
+            vendedor_omie_id: nota.pedidoOmieId ? vendPorPedido.get(nota.pedidoOmieId) ?? null : null,
+            vendedor_nome: (() => {
+              const v = nota.pedidoOmieId ? vendPorPedido.get(nota.pedidoOmieId) : undefined
+              return v ? nomesVend.get(v) ?? `Vendedor ${v}` : null
+            })(),
             valor_total: nota.valorTotal,
             valor_produtos: nota.valorProdutos,
             bruto: bruto as Json,
@@ -239,6 +303,9 @@ export async function POST(request: Request) {
       itens_venda: itensLinhas.filter((i) => i.considerar).length,
       itens_venda_com_custo: itensLinhas.filter((i) => i.considerar && i.custo_total > 0).length,
       custo_vendas: Math.round(itensLinhas.filter((i) => i.considerar).reduce((s, i) => s + i.custo_total, 0) * 100) / 100,
+      vendas_com_vendedor: consideradas.filter((l) => l.nota.pedidoOmieId && vendPorPedido.has(l.nota.pedidoOmieId)).length,
+      vendedores_encontrados: nomesVend.size,
+      erro_vendedor: erroVendedor,
       notas_sem_cliente: lidas.filter((l) => !l.nota.parte.cnpj && !l.nota.parte.omieId).length,
       exemplo: primeiraSaida ? estruturaExemplo(primeiraSaida) : null,
     })

@@ -1488,6 +1488,8 @@ export interface Database {
           parte_cnpj: string | null
           parte_nome: string | null
           pedido_omie_id: number | null
+          vendedor_omie_id: number | null
+          vendedor_nome: string | null
           valor_total: number
           valor_produtos: number
           bruto: Json | null
@@ -1510,6 +1512,8 @@ export interface Database {
           parte_cnpj?: string | null
           parte_nome?: string | null
           pedido_omie_id?: number | null
+          vendedor_omie_id?: number | null
+          vendedor_nome?: string | null
           valor_total?: number
           valor_produtos?: number
           bruto?: Json | null
@@ -1532,6 +1536,8 @@ export interface Database {
           parte_cnpj?: string | null
           parte_nome?: string | null
           pedido_omie_id?: number | null
+          vendedor_omie_id?: number | null
+          vendedor_nome?: string | null
           valor_total?: number
           valor_produtos?: number
           bruto?: Json | null

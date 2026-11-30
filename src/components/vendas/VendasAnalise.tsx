@@ -9,6 +9,8 @@ import { paginar, emLotes } from '@/lib/newsroom/paginar'
 import { GraficoBarras, type BarraDado } from '@/components/painel/GraficoBarras'
 import {
   calcularItens,
+  clientesParados,
+  porVendedor,
   calcularPeriodo,
   noPeriodo,
   orcadoNaoVendido,
@@ -24,9 +26,11 @@ import {
   type PresetPeriodo,
   type Resumo,
 } from '@/lib/vendas/analise'
-import { AbaABC, AbaClientes, AbaNaoVendido, AbaProdutos, AbaSemCusto } from './AbasVendas'
+import { AbaABC, AbaClientes, AbaNaoVendido, AbaParados, AbaProdutos, AbaSemCusto, AbaVendedores } from './AbasVendas'
 
 export const INICIO_HISTORICO = '2026-07'
+
+type PedidoCRMVend = PedidoCRM & { omie_orcamento_id: number | null; criado_por: string }
 
 const NOMES_MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
 export const rotuloMes = (ref: string) => {
@@ -57,6 +61,8 @@ const PRESETS: { valor: PresetPeriodo; rotulo: string }[] = [
 const ABAS = [
   { valor: 'produtos', rotulo: 'Produtos' },
   { valor: 'clientes', rotulo: 'Clientes' },
+  { valor: 'vendedores', rotulo: 'Vendedores' },
+  { valor: 'parados', rotulo: 'Clientes que pararam' },
   { valor: 'abc', rotulo: 'Curva ABC' },
   { valor: 'nao_vendido', rotulo: 'Orçado e não vendido' },
   { valor: 'sem_custo', rotulo: 'Produtos sem custo' },
@@ -109,7 +115,8 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
   const [cmc, setCmc] = useState<Map<number, number>>(new Map())
   const [crmCusto, setCrmCusto] = useState<Map<number, number>>(new Map())
   const [referencia, setReferencia] = useState<Map<string, number>>(new Map())
-  const [pedidosCRM, setPedidosCRM] = useState<PedidoCRM[]>([])
+  const [pedidosCRM, setPedidosCRM] = useState<PedidoCRMVend[]>([])
+  const [nomesPerfis, setNomesPerfis] = useState<Map<string, string>>(new Map())
   const [itensCRM, setItensCRM] = useState<ItemCRM[]>([])
   const [efetuados, setEfetuados] = useState<Set<string>>(new Set())
   const [carregando, setCarregando] = useState(true)
@@ -123,7 +130,7 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
       setErro(null)
       try {
         const desde = `${INICIO_HISTORICO}-01`
-        const [listaItens, listaNotas, custos, refs, pedidos] = await Promise.all([
+        const [listaItens, listaNotas, custos, refs, pedidos, perfis] = await Promise.all([
           paginar<ItemVenda>((de, ate) =>
             supabase
               .from('vendas_notas_itens')
@@ -138,7 +145,7 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
           paginar<NotaVenda>((de, ate) =>
             supabase
               .from('vendas_notas')
-              .select('id, empresa_id, data_emissao, numero, valor_total, parte_omie_id, parte_cnpj, parte_nome')
+              .select('id, empresa_id, data_emissao, numero, valor_total, parte_omie_id, parte_cnpj, parte_nome, pedido_omie_id, vendedor_nome')
               .eq('considerar', true)
               .gte('data_emissao', desde)
               .order('id')
@@ -150,14 +157,15 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
           paginar<{ chave: string; custo: number }>((de, ate) =>
             supabase.from('produtos_custo_referencia').select('chave, custo').order('id').range(de, ate),
           ).catch(() => []),
-          paginar<PedidoCRM>((de, ate) =>
+          paginar<PedidoCRMVend>((de, ate) =>
             supabase
               .from('pedidos')
-              .select('id, numero, empresa_id, status, criado_em, motivo_perda, cliente_nome')
+              .select('id, numero, empresa_id, status, criado_em, motivo_perda, cliente_nome, omie_orcamento_id, criado_por')
               .gte('criado_em', `${desde}T00:00:00`)
               .order('id')
               .range(de, ate),
           ),
+          supabase.from('profiles').select('id, nome'),
         ])
 
         const itensPedidos: (ItemCRM & { custo_final: number | null; criado_em: string })[] = []
@@ -198,6 +206,7 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
         setCrmCusto(mapaCrm)
         setReferencia(new Map(refs.map((r) => [r.chave, Number(r.custo)])))
         setPedidosCRM(pedidos)
+        setNomesPerfis(new Map((perfis.data ?? []).map((p) => [p.id, p.nome])))
         setItensCRM(itensPedidos)
         setEfetuados(ids)
       } catch (e) {
@@ -265,6 +274,18 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
       }),
     [meses, notasEmp, itensCalc],
   )
+
+  // Vendedor da nota: o do pedido no Omie; senão quem criou o orçamento no CRM.
+  const vendedorDe = useMemo(() => {
+    const porPedidoOmie = new Map<number, string>()
+    for (const p of pedidosCRM) {
+      if (p.omie_orcamento_id) porPedidoOmie.set(p.omie_orcamento_id, nomesPerfis.get(p.criado_por) ?? 'Sem vendedor')
+    }
+    return (n: NotaVenda) =>
+      n.vendedor_nome ?? (n.pedido_omie_id ? porPedidoOmie.get(n.pedido_omie_id) : undefined) ?? 'Sem vendedor'
+  }, [pedidosCRM, nomesPerfis])
+  const vendedores = useMemo(() => porVendedor(notasP, itensP, vendedorDe), [notasP, itensP, vendedorDe])
+  const parados = useMemo(() => clientesParados(notasEmp), [notasEmp])
 
   const topProduto = produtos[0]
 
@@ -386,7 +407,7 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
 
           <div className="mt-4 rounded-lg border border-white/10 bg-surface p-4">
             <p className="mb-3 text-xs font-medium uppercase tracking-wide text-muted">Faturado mês a mês (e margem)</p>
-            <GraficoBarras dados={grafico} corPadrao="var(--accent-primary)" vazioTexto="Sem vendas importadas." />
+            <GraficoBarras dados={grafico} corPadrao="var(--accent-primary)" vazioTexto="Sem vendas importadas." larguraValor="w-48" />
           </div>
 
           <div className="mt-6 flex flex-wrap gap-1 border-b border-white/10">
@@ -405,6 +426,8 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
           <div className="mt-4">
             {aba === 'produtos' && <AbaProdutos linhas={produtos} totalFaturado={resumo.valorItens} />}
             {aba === 'clientes' && <AbaClientes linhas={clientes} totalFaturado={resumo.faturado} />}
+            {aba === 'vendedores' && <AbaVendedores linhas={vendedores} totalFaturado={resumo.faturado} />}
+            {aba === 'parados' && <AbaParados linhas={parados} />}
             {aba === 'abc' && <AbaABC produtos={produtos} clientes={clientes} />}
             {aba === 'nao_vendido' && <AbaNaoVendido dados={naoVendido} />}
             {aba === 'sem_custo' && (

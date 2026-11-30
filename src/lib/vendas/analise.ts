@@ -40,6 +40,8 @@ export interface NotaVenda {
   parte_omie_id: number | null
   parte_cnpj: string | null
   parte_nome: string | null
+  pedido_omie_id: number | null
+  vendedor_nome: string | null
 }
 
 export type OrigemCusto = 'nota' | 'ref' | 'cmc' | 'crm' | null
@@ -358,6 +360,150 @@ export function porProduto(itens: ItemCalculado[]): LinhaProduto[] {
       origens: Array.from(origens),
     }))
     .sort((a, b) => b.faturado - a.faturado)
+}
+
+// ===== Vendedores =====
+
+export interface LinhaVendedor {
+  nome: string
+  vendas: number
+  faturado: number
+  ticket: number
+  clientes: number
+  margem: number | null
+  cobertura: number | null
+  topClientes: { nome: string; valor: number }[]
+}
+
+// vendedorDe: nome do vendedor de cada nota (Omie; senão o do CRM; senão "Sem vendedor").
+export function porVendedor(
+  notas: NotaVenda[],
+  itens: ItemCalculado[],
+  vendedorDe: (n: NotaVenda) => string,
+): LinhaVendedor[] {
+  const vendPorNota = new Map(notas.map((n) => [n.id, vendedorDe(n)]))
+  const mapa = new Map<
+    string,
+    { vendas: number; faturado: number; clientes: Map<string, { nome: string; valor: number }>; valorItens: number; valorComCusto: number; custo: number }
+  >()
+  for (const n of notas) {
+    const v = vendPorNota.get(n.id) as string
+    const a = mapa.get(v) ?? { vendas: 0, faturado: 0, clientes: new Map(), valorItens: 0, valorComCusto: 0, custo: 0 }
+    a.vendas++
+    a.faturado += Number(n.valor_total)
+    const kc = chaveCliente(n)
+    const c = a.clientes.get(kc) ?? { nome: n.parte_nome ?? 'Sem cliente', valor: 0 }
+    c.valor += Number(n.valor_total)
+    a.clientes.set(kc, c)
+    mapa.set(v, a)
+  }
+  for (const i of itens) {
+    const v = vendPorNota.get(i.nota_id)
+    const a = v ? mapa.get(v) : undefined
+    if (!a) continue
+    a.valorItens += Number(i.valor_total)
+    if (i.origem) {
+      a.valorComCusto += Number(i.valor_total)
+      a.custo += i.custo
+    }
+  }
+  return Array.from(mapa.entries())
+    .map(([nome, a]) => ({
+      nome,
+      vendas: a.vendas,
+      faturado: a.faturado,
+      ticket: a.vendas ? a.faturado / a.vendas : 0,
+      clientes: a.clientes.size,
+      margem: a.valorComCusto > 0 ? ((a.valorComCusto - a.custo) / a.valorComCusto) * 100 : null,
+      cobertura: a.valorItens > 0 ? (a.valorComCusto / a.valorItens) * 100 : null,
+      topClientes: Array.from(a.clientes.values())
+        .sort((x, y) => y.valor - x.valor)
+        .slice(0, 8),
+    }))
+    .sort((a, b) => b.faturado - a.faturado)
+}
+
+// ===== Clientes que pararam de comprar =====
+
+export interface LinhaParado {
+  chave: string
+  nome: string
+  cnpj: string | null
+  compras: number
+  faturado: number
+  ticket: number
+  primeiraCompra: string
+  ultimaCompra: string
+  diasSemComprar: number
+  intervaloMedio: number | null
+  esperadoAte: string
+  comprasPerdidas: number
+  valorEstimado: number
+  situacao: 'atrasado' | 'unica'
+}
+
+const DIAS_MIN_ATRASO = 30
+const DIAS_COMPRA_UNICA = 60
+
+// Cliente "parou" quando:
+//  - comprou 2+ vezes e já passou 1,5× o intervalo médio entre compras (mín. 30 dias)
+//    desde a última compra; ou
+//  - comprou uma única vez e não voltou há 60+ dias.
+// Valor estimado = ticket médio × compras que já deveriam ter acontecido.
+export function clientesParados(notas: NotaVenda[], hoje = new Date()): LinhaParado[] {
+  const porCli = new Map<string, NotaVenda[]>()
+  for (const n of notas) {
+    if (!n.data_emissao) continue
+    const k = chaveCliente(n)
+    const l = porCli.get(k) ?? []
+    l.push(n)
+    porCli.set(k, l)
+  }
+  const dia = 86_400_000
+  const hojeMs = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate()).getTime()
+  const toMs = (d: string) => {
+    const [a, m, dd] = d.split('-').map(Number)
+    return new Date(a, m - 1, dd).getTime()
+  }
+  const r: LinhaParado[] = []
+  for (const [chave, lista] of Array.from(porCli.entries())) {
+    // compras = dias distintos com nota (duas notas no mesmo dia contam como uma compra)
+    const dias = Array.from(new Set(lista.map((n) => n.data_emissao as string))).sort()
+    const faturado = lista.reduce((s, n) => s + Number(n.valor_total), 0)
+    const compras = dias.length
+    const ultima = dias[dias.length - 1]
+    const diasSem = Math.floor((hojeMs - toMs(ultima)) / dia)
+    const ticket = faturado / compras
+    let intervalo: number | null = null
+    let limite: number
+    if (compras >= 2) {
+      intervalo = (toMs(ultima) - toMs(dias[0])) / dia / (compras - 1)
+      limite = Math.max(DIAS_MIN_ATRASO, intervalo * 1.5)
+    } else {
+      limite = DIAS_COMPRA_UNICA
+    }
+    if (diasSem <= limite) continue
+    const perdidas = intervalo && intervalo > 0 ? Math.max(1, Math.floor((diasSem - intervalo) / intervalo)) : 1
+    const esperado = new Date(toMs(ultima) + Math.round(intervalo ?? DIAS_COMPRA_UNICA) * dia)
+    const n0 = lista[lista.length - 1]
+    r.push({
+      chave,
+      nome: n0.parte_nome ?? 'Sem cliente',
+      cnpj: n0.parte_cnpj,
+      compras,
+      faturado,
+      ticket,
+      primeiraCompra: dias[0],
+      ultimaCompra: ultima,
+      diasSemComprar: diasSem,
+      intervaloMedio: intervalo,
+      esperadoAte: `${esperado.getFullYear()}-${String(esperado.getMonth() + 1).padStart(2, '0')}-${String(esperado.getDate()).padStart(2, '0')}`,
+      comprasPerdidas: perdidas,
+      valorEstimado: ticket * perdidas,
+      situacao: compras >= 2 ? 'atrasado' : 'unica',
+    })
+  }
+  return r.sort((a, b) => b.valorEstimado - a.valorEstimado)
 }
 
 // ===== Curva ABC =====

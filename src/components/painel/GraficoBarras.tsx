@@ -13,10 +13,12 @@ export function GraficoBarras({
   dados,
   corPadrao,
   vazioTexto,
+  larguraValor = 'w-28',
 }: {
   dados: BarraDado[]
   corPadrao: string
   vazioTexto: string
+  larguraValor?: string
 }) {
   if (dados.length === 0) {
     return <p className="text-sm text-muted">{vazioTexto}</p>
@@ -41,7 +43,7 @@ export function GraficoBarras({
               title={`${d.rotulo}: ${d.rotuloValor}`}
             />
           </div>
-          <span className="w-28 shrink-0 text-right font-mono text-xs text-primary">
+          <span className={`${larguraValor} shrink-0 text-right font-mono text-xs text-primary`}>
             {d.rotuloValor}
           </span>
         </div>

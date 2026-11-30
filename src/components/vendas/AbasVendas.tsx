@@ -9,7 +9,9 @@ import {
   porProduto,
   type LinhaCliente,
   type LinhaNaoVendido,
+  type LinhaParado,
   type LinhaProduto,
+  type LinhaVendedor,
   type OrigemCusto,
 } from '@/lib/vendas/analise'
 
@@ -602,6 +604,186 @@ export function AbaSemCusto({
               <tr>
                 <td colSpan={6} className="px-3 py-6 text-center text-accent-success">
                   Todos os produtos vendidos têm custo.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+// ===================== VENDEDORES =====================
+
+export function AbaVendedores({ linhas, totalFaturado }: { linhas: LinhaVendedor[]; totalFaturado: number }) {
+  const [aberto, setAberto] = useState<string | null>(null)
+
+  function exportar() {
+    baixarCsv(
+      'vendas-vendedores',
+      ['Vendedor', 'Vendas', 'Faturado', '% do total', 'Ticket médio', 'Clientes', 'Margem %', 'Margem sobre % do faturado'],
+      linhas.map((l) => [l.nome, l.vendas, l.faturado, totalFaturado ? (l.faturado / totalFaturado) * 100 : 0, l.ticket, l.clientes, l.margem, l.cobertura]),
+    )
+  }
+
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <p className="text-xs text-muted">
+          Vendedor do pedido de venda no Omie; quando o Omie não informa, quem criou o orçamento no CRM.
+        </p>
+        <span className="ml-auto" />
+        <BotaoExportar onClick={exportar} />
+      </div>
+      <div className={caixa}>
+        <table className={tabela}>
+          <thead className={cabeca}>
+            <tr>
+              <th className={th}>Vendedor</th>
+              <th className={`${th} text-right`}>Vendas</th>
+              <th className={`${th} text-right`}>Faturado</th>
+              <th className={`${th} text-right`}>% total</th>
+              <th className={`${th} text-right`}>Ticket</th>
+              <th className={`${th} text-right`}>Clientes</th>
+              <th className={`${th} text-right`}>Margem</th>
+            </tr>
+          </thead>
+          <tbody>
+            {linhas.map((l) => (
+              <Fragment key={l.nome}>
+                <tr className="cursor-pointer border-t border-white/10 hover:bg-white/5" onClick={() => setAberto(aberto === l.nome ? null : l.nome)}>
+                  <td className={`${td} text-primary`}>{l.nome}</td>
+                  <td className={`${td} text-right`}>{l.vendas}</td>
+                  <td className={`${td} text-right font-mono text-primary`}>{formatarMoeda(l.faturado)}</td>
+                  <td className={`${td} text-right text-muted`}>{totalFaturado ? ((l.faturado / totalFaturado) * 100).toFixed(1) : 0}%</td>
+                  <td className={`${td} text-right font-mono`}>{formatarMoeda(l.ticket)}</td>
+                  <td className={`${td} text-right`}>{l.clientes}</td>
+                  <td className={`${td} text-right font-mono ${margemCor(l.margem)}`} title={l.cobertura !== null ? `calculada sobre ${l.cobertura.toFixed(0)}% do faturado` : undefined}>
+                    {pctTxt(l.margem)}
+                  </td>
+                </tr>
+                {aberto === l.nome && (
+                  <tr className="bg-white/5">
+                    <td colSpan={7} className="px-4 py-3">
+                      <p className="mb-1 text-xs text-muted">Principais clientes no período</p>
+                      <ul className="space-y-0.5 text-xs">
+                        {l.topClientes.map((c) => (
+                          <li key={c.nome} className="text-primary/90">
+                            {c.nome} · {formatarMoeda(c.valor)}
+                          </li>
+                        ))}
+                      </ul>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            ))}
+            {linhas.length === 0 && (
+              <tr>
+                <td colSpan={7} className="px-3 py-6 text-center text-muted">
+                  Nenhuma venda no período.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+// ===================== CLIENTES QUE PARARAM =====================
+
+export function AbaParados({ linhas }: { linhas: LinhaParado[] }) {
+  const [filtro, setFiltro] = useState<'todos' | 'atrasado' | 'unica'>('atrasado')
+  const visiveis = filtro === 'todos' ? linhas : linhas.filter((l) => l.situacao === filtro)
+  const total = visiveis.reduce((s, l) => s + l.valorEstimado, 0)
+
+  function exportar() {
+    baixarCsv(
+      'clientes-que-pararam',
+      ['Cliente', 'CNPJ', 'Situação', 'Compras', 'Faturado', 'Ticket médio', 'Primeira compra', 'Última compra', 'Dias sem comprar', 'Intervalo médio (dias)', 'Valor estimado que deixou de entrar'],
+      visiveis.map((l) => [
+        l.nome,
+        l.cnpj ? formatarCnpjInput(l.cnpj) : null,
+        l.situacao === 'atrasado' ? 'Comprava e parou' : 'Comprou uma vez',
+        l.compras,
+        l.faturado,
+        l.ticket,
+        formatarDataSomente(l.primeiraCompra),
+        formatarDataSomente(l.ultimaCompra),
+        l.diasSemComprar,
+        l.intervaloMedio,
+        l.valorEstimado,
+      ]),
+    )
+  }
+
+  return (
+    <div>
+      <p className="mb-3 text-xs text-muted">
+        Usa todo o histórico importado (desde jul/2026), não o período escolhido. &quot;Comprava e parou&quot;: comprou 2+ vezes e já passou
+        1,5× o intervalo normal dele (mín. 30 dias). &quot;Comprou uma vez&quot;: não voltou há 60+ dias. O valor é uma estimativa: ticket médio ×
+        compras que já deveriam ter acontecido. Com poucos meses de histórico, a estimativa é aproximada.
+      </p>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        {(
+          [
+            ['atrasado', 'Comprava e parou'],
+            ['unica', 'Comprou uma vez'],
+            ['todos', 'Todos'],
+          ] as const
+        ).map(([v, r]) => (
+          <button
+            key={v}
+            type="button"
+            onClick={() => setFiltro(v)}
+            className={`rounded-full px-3 py-1 text-sm ${filtro === v ? 'bg-accent-primary text-white' : 'bg-white/5 text-primary/80 hover:bg-white/10'}`}
+          >
+            {r} ({v === 'todos' ? linhas.length : linhas.filter((l) => l.situacao === v).length})
+          </button>
+        ))}
+        <span className="text-sm text-muted">
+          · estimativa que deixou de entrar: <b className="text-accent-danger">{formatarMoeda(total)}</b>
+        </span>
+        <span className="ml-auto" />
+        <BotaoExportar onClick={exportar} />
+      </div>
+      <div className={caixa}>
+        <table className={tabela}>
+          <thead className={cabeca}>
+            <tr>
+              <th className={th}>Cliente</th>
+              <th className={`${th} text-right`}>Compras</th>
+              <th className={`${th} text-right`}>Faturado</th>
+              <th className={`${th} text-right`}>Ticket</th>
+              <th className={`${th} text-right`}>Última compra</th>
+              <th className={`${th} text-right`}>Dias sem comprar</th>
+              <th className={`${th} text-right`}>Comprava a cada</th>
+              <th className={`${th} text-right`}>Deixou de entrar (est.)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visiveis.map((l) => (
+              <tr key={l.chave} className="border-t border-white/10">
+                <td className={td}>
+                  <span className="text-primary">{l.nome}</span>
+                  <span className="block text-xs text-muted">{l.cnpj ? formatarCnpjInput(l.cnpj) : 's/ CNPJ'}</span>
+                </td>
+                <td className={`${td} text-right`}>{l.compras}</td>
+                <td className={`${td} text-right font-mono`}>{formatarMoeda(l.faturado)}</td>
+                <td className={`${td} text-right font-mono`}>{formatarMoeda(l.ticket)}</td>
+                <td className={`${td} text-right text-muted`}>{formatarDataSomente(l.ultimaCompra)}</td>
+                <td className={`${td} text-right font-mono text-amber-300`}>{l.diasSemComprar}</td>
+                <td className={`${td} text-right text-muted`}>{l.intervaloMedio !== null ? `${Math.round(l.intervaloMedio)} dias` : '—'}</td>
+                <td className={`${td} text-right font-mono text-accent-danger`}>{formatarMoeda(l.valorEstimado)}</td>
+              </tr>
+            ))}
+            {visiveis.length === 0 && (
+              <tr>
+                <td colSpan={8} className="px-3 py-6 text-center text-muted">
+                  Nenhum cliente nessa situação.
                 </td>
               </tr>
             )}
