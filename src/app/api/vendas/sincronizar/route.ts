@@ -7,6 +7,9 @@ import { estruturaExemplo, lerItens, lerNota, lista, num, obj, type Obj } from '
 // Importa do Omie para o CRM (relatório de Vendas), uma empresa por chamada:
 //   referencia = 'AAAA-MM' -> NF-e emitidas no mês (saídas e entradas) com itens
 //   referencia = 'custos'  -> custo médio (CMC) atual dos produtos no estoque
+//   referencia = 'produtos' -> cadastro completo de produtos (nCodProd -> código).
+//                             O mesmo produto tem nCodProd diferente na RHOCAL e na
+//                             MATSEG, mas o mesmo código: é isso que cruza as empresas.
 // Só leitura no Omie. Só gestor. Reimportar atualiza as mesmas linhas.
 
 export const dynamic = 'force-dynamic'
@@ -128,6 +131,45 @@ export async function POST(request: Request) {
   }
 
   try {
+    // ===== Cadastro de produtos (número interno -> código) =====
+    if (referencia === 'produtos') {
+      const linhas: {
+        empresa_id: string
+        produto_omie_id: number
+        produto_codigo: string | null
+        descricao: string | null
+        atualizado_em: string
+      }[] = []
+      let totalPaginas = 1
+      for (let pagina = 1; pagina <= Math.min(totalPaginas, 40); pagina++) {
+        const r = await chamar(cred, 'geral/produtos', 'ListarProdutos', {
+          pagina,
+          registros_por_pagina: 100,
+          apenas_importado_api: 'N',
+          filtrar_apenas_omiepdv: 'N',
+        })
+        totalPaginas = Math.max(1, num(r.total_de_paginas))
+        for (const p of lista(r.produto_servico_cadastro)) {
+          const id = num(p.codigo_produto)
+          if (id <= 0) continue
+          linhas.push({
+            empresa_id: empresa.id,
+            produto_omie_id: id,
+            produto_codigo: typeof p.codigo === 'string' ? p.codigo : null,
+            descricao: typeof p.descricao === 'string' ? p.descricao : null,
+            atualizado_em: new Date().toISOString(),
+          })
+        }
+      }
+      // Só código/descrição: o custo médio de quem já está na tabela é preservado.
+      for (const lote of emLotes(linhas, 500)) {
+        const { error } = await supabase.from('produtos_custo').upsert(lote, { onConflict: 'empresa_id,produto_omie_id' })
+        if (error) throw new Error(error.message)
+      }
+      await registrar(0, linhas.length, null)
+      return NextResponse.json({ ok: true, produtos: linhas.length, paginas: totalPaginas })
+    }
+
     // ===== Custo médio dos produtos =====
     if (referencia === 'custos') {
       const hoje = new Date()

@@ -137,11 +137,16 @@ export function ImportacaoOmie({ onImportado }: { onImportado: () => void }) {
       setLog([])
       const passos: { slug: string; referencia: string }[] = []
       for (const e of empresasOrdenadas) {
-        if (incluirCustos) passos.push({ slug: e.slug, referencia: 'custos' })
+        if (incluirCustos) {
+          passos.push({ slug: e.slug, referencia: 'produtos' })
+          passos.push({ slug: e.slug, referencia: 'custos' })
+        }
         for (const r of referencias) passos.push({ slug: e.slug, referencia: r })
       }
       for (const passo of passos) {
-        const rotulo = `${passo.slug.toUpperCase()} · ${passo.referencia === 'custos' ? 'custo médio' : rotuloMes(passo.referencia)}`
+        const rotulo = `${passo.slug.toUpperCase()} · ${
+          passo.referencia === 'custos' ? 'custo médio' : passo.referencia === 'produtos' ? 'cadastro de produtos' : rotuloMes(passo.referencia)
+        }`
         setLog((l) => [...l, `⏳ ${rotulo}…`])
         try {
           const r = await fetch('/api/vendas/sincronizar', {
@@ -153,7 +158,9 @@ export function ImportacaoOmie({ onImportado }: { onImportado: () => void }) {
           if (!r.ok || !j || j.erro) throw new Error(j?.erro ?? `HTTP ${r.status}`)
           if (j.exemplo) setUltimoDetalhe(j)
           const resumo =
-            passo.referencia === 'custos'
+            passo.referencia === 'produtos'
+              ? `${j.produtos} produtos cadastrados`
+              : passo.referencia === 'custos'
               ? `${j.produtos} produtos (${j.com_custo} com custo)`
               : `${j.vendas_consideradas} vendas · ${formatarMoeda(j.valor_vendas)} · custo ${formatarMoeda(j.custo_vendas ?? 0)} (${j.itens_venda_com_custo ?? 0}/${j.itens_venda ?? 0} itens com custo) · ${j.notas} notas no total`
           setLog((l) => [...l.slice(0, -1), `✓ ${rotulo}: ${resumo}`])
