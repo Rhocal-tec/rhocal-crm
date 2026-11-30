@@ -10,6 +10,9 @@ import { paginar } from '@/lib/newsroom/paginar'
 // mês (custo, margem e itens com custo). Fica recolhida no topo da tela de Vendas.
 
 const INICIO_HISTORICO = '2026-07'
+// Compras (notas de entrada) mais antigas: só para achar o último preço pago de
+// produtos vendidos do estoque antigo. As vendas continuam contando desde julho.
+const INICIO_COMPRAS = '2026-01'
 const HORAS_PARA_ATUALIZAR = 3
 
 function mesesDesde(inicio: string): string[] {
@@ -70,6 +73,7 @@ export function ImportacaoOmie({ onImportado }: { onImportado: () => void }) {
   const autoFeito = useRef(false)
 
   const meses = useMemo(() => mesesDesde(INICIO_HISTORICO), [])
+  const mesesCompras = useMemo(() => mesesDesde(INICIO_COMPRAS).filter((m) => m < INICIO_HISTORICO), [])
   const mesAtual = meses[meses.length - 1]
   const empresasOrdenadas = useMemo(() => [...empresas].sort((a, b) => a.slug.localeCompare(b.slug)), [empresas])
 
@@ -211,6 +215,15 @@ export function ImportacaoOmie({ onImportado }: { onImportado: () => void }) {
               className="rounded-md border border-white/15 px-3 py-1.5 text-sm text-primary/80 hover:bg-white/10 disabled:opacity-50"
             >
               Atualizar mês atual
+            </button>
+            <button
+              type="button"
+              disabled={rodando || empresasOrdenadas.length === 0}
+              onClick={() => void sincronizar(mesesCompras, false)}
+              title="Notas de jan a jun/2026, só para buscar o último preço de compra (custo) de produtos do estoque antigo"
+              className="rounded-md border border-white/15 px-3 py-1.5 text-sm text-primary/80 hover:bg-white/10 disabled:opacity-50"
+            >
+              Compras antigas ({rotuloMes(INICIO_COMPRAS)} a {rotuloMes(mesesCompras[mesesCompras.length - 1] ?? INICIO_COMPRAS)})
             </button>
             <button
               type="button"

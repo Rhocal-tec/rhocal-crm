@@ -34,6 +34,8 @@ import {
 import { AbaABC, AbaClientes, AbaFornecedores, AbaNaoVendido, AbaParados, AbaProdutos, AbaSemCusto, AbaVendedores } from './AbasVendas'
 
 export const INICIO_HISTORICO = '2026-07'
+// Compras carregadas desde jan/2026 (último preço pago de produtos do estoque antigo).
+const INICIO_COMPRAS = '2026-01'
 
 type PedidoCRMVend = PedidoCRM & { omie_orcamento_id: number | null; criado_por: string }
 
@@ -179,7 +181,7 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
               .from('vendas_notas_itens')
               .select('id, nota_id, empresa_id, data_emissao, parte_cnpj, parte_nome, produto_omie_id, produto_codigo, descricao, quantidade, valor_unitario, valor_total, cfop')
               .eq('tipo', 'entrada')
-              .gte('data_emissao', desde)
+              .gte('data_emissao', `${INICIO_COMPRAS}-01`)
               .order('id')
               .range(de, ate),
           ),
@@ -188,7 +190,7 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
               .from('vendas_notas')
               .select('id, cancelada, finalidade')
               .eq('tipo', 'entrada')
-              .gte('data_emissao', desde)
+              .gte('data_emissao', `${INICIO_COMPRAS}-01`)
               .order('id')
               .range(de, ate),
           ),
