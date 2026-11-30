@@ -48,16 +48,28 @@ export interface NotaVenda {
 
 export type OrigemCusto = 'nota' | 'ref' | 'compra' | 'cmc' | 'crm' | null
 
+// RHOCAL e MATSEG são apps separados no Omie: o MESMO produto tem um número
+// interno (nCodProd) diferente em cada um, mas o mesmo CÓDIGO (ex.: RV015).
+// Por isso compras, custos e o agrupamento cruzam pelo código.
 export interface FontesCusto {
   referencia: Map<string, number> // chave do produto -> custo
-  compra: Map<number, number> // produto_omie_id -> preço unitário da última compra
-  cmc: Map<number, number> // produto_omie_id -> custo médio atual
-  crm: Map<number, number> // codigo_produto_omie -> último custo final do CRM
+  compra: Map<string, number> // código do produto -> preço unitário da última compra
+  cmc: Map<string, number> // código do produto -> custo médio atual (maior entre as empresas)
+  crm: Map<string, number> // código do produto -> último custo final do CRM
+  codigoPorId: Map<number, string> // nCodProd (qualquer empresa) -> código do produto
+}
+
+export const normCodigo = (c: string | null | undefined) => (c ?? '').trim().toUpperCase() || null
+
+// Código do produto num item de VENDA (o cProd da nota de saída é o nosso código).
+export function codigoDoItem(i: { produto_omie_id: number | null; produto_codigo: string | null }, codigoPorId: Map<number, string>): string | null {
+  return normCodigo(i.produto_codigo) ?? (i.produto_omie_id ? codigoPorId.get(i.produto_omie_id) ?? null : null)
 }
 
 export function chaveProduto(i: { produto_omie_id: number | null; produto_codigo: string | null; descricao: string | null }): string {
+  const c = normCodigo(i.produto_codigo)
+  if (c) return `c:${c}`
   if (i.produto_omie_id) return `p:${i.produto_omie_id}`
-  if (i.produto_codigo) return `c:${i.produto_codigo}`
   return `d:${(i.descricao ?? '').trim().toUpperCase()}`
 }
 
@@ -73,14 +85,15 @@ export function custoDoItem(i: ItemVenda, fontes: FontesCusto): { unit: number; 
   const preco = Number(i.valor_unitario)
   const nota = Number(i.custo_unitario)
   if (dentro(nota, preco)) return { unit: nota, origem: 'nota' }
-  const ref = fontes.referencia.get(chaveProduto(i))
+  const ref = fontes.referencia.get(chaveProduto(i)) ?? (i.produto_omie_id ? fontes.referencia.get(`p:${i.produto_omie_id}`) : undefined)
   if (ref && ref > 0) return { unit: ref, origem: 'ref' }
-  if (i.produto_omie_id) {
-    const compra = fontes.compra.get(i.produto_omie_id)
+  const codigo = codigoDoItem(i, fontes.codigoPorId)
+  if (codigo) {
+    const compra = fontes.compra.get(codigo)
     if (compra && dentro(compra, preco)) return { unit: compra, origem: 'compra' }
-    const cmc = fontes.cmc.get(i.produto_omie_id)
+    const cmc = fontes.cmc.get(codigo)
     if (cmc && dentro(cmc, preco)) return { unit: cmc, origem: 'cmc' }
-    const crm = fontes.crm.get(i.produto_omie_id)
+    const crm = fontes.crm.get(codigo)
     if (crm && dentro(crm, preco)) return { unit: crm, origem: 'crm' }
   }
   return { unit: 0, origem: null }
@@ -389,11 +402,13 @@ export interface ItemCompra {
 // 1.4xx/2.4xx (compra com substituição tributária). Devoluções (x.2xx) ficam de fora.
 export const ehCfopCompra = (cfop: string | null) => /^[123]\.?[14]/.test((cfop ?? '').trim())
 
-// produto_omie_id -> preço unitário da compra mais recente.
-export function ultimaCompraPorProduto(itens: ItemCompra[]): Map<number, number> {
-  const r = new Map<number, number>()
+// código do produto -> preço unitário da compra mais recente. Na nota de entrada
+// o cProd é o código do FORNECEDOR: o nosso código vem do nCodProd (codigoPorId).
+export function ultimaCompraPorProduto(itens: ItemCompra[], codigoPorId: Map<number, string>): Map<string, number> {
+  const r = new Map<string, number>()
   for (const i of [...itens].sort((a, b) => ((a.data_emissao ?? '') < (b.data_emissao ?? '') ? -1 : 1))) {
-    if (i.produto_omie_id && Number(i.valor_unitario) > 0) r.set(i.produto_omie_id, Number(i.valor_unitario))
+    const codigo = i.produto_omie_id ? codigoPorId.get(i.produto_omie_id) : undefined
+    if (codigo && Number(i.valor_unitario) > 0) r.set(codigo, Number(i.valor_unitario))
   }
   return r
 }

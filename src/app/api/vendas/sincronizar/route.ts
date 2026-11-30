@@ -147,7 +147,9 @@ export async function POST(request: Request) {
           nPagina: pagina,
           nRegPorPagina: 100,
           dDataPosicao: data,
-          cExibeTodos: 'N',
+          // 'S' traz todos os produtos (inclusive sem saldo): serve também de
+          // tabela nCodProd -> código, que cruza o mesmo produto entre as empresas.
+          cExibeTodos: 'S',
           codigo_local_estoque: 0,
         })
         const produtos = lista(r.produtos)

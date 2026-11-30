@@ -73,7 +73,7 @@ export function AbaProdutos({
 }: {
   linhas: LinhaProduto[]
   totalFaturado: number
-  precoCompra: Map<number, number>
+  precoCompra: Map<string, number> // código do produto -> último preço de compra
 }) {
   const [busca, setBusca] = useState('')
   const [ordem, setOrdem] = useState<'valor' | 'quantidade' | 'margem'>('valor')
@@ -100,7 +100,7 @@ export function AbaProdutos({
         l.precoMedio,
         l.precoMin,
         l.precoMax,
-        l.produtoOmieId ? precoCompra.get(l.produtoOmieId) ?? null : null,
+        l.codigo ? precoCompra.get(l.codigo.trim().toUpperCase()) ?? null : null,
         l.custoMedio,
         l.margem,
         l.clientes,
@@ -156,7 +156,10 @@ export function AbaProdutos({
                   <td className={`${td} text-right text-muted`}>{totalFaturado ? ((l.faturado / totalFaturado) * 100).toFixed(1) : 0}%</td>
                   <td className={`${td} text-right font-mono`}>{formatarMoeda(l.precoMedio)}</td>
                   <td className={`${td} text-right font-mono text-muted`}>
-                    {l.produtoOmieId && precoCompra.get(l.produtoOmieId) ? formatarMoeda(precoCompra.get(l.produtoOmieId) as number) : '—'}
+                    {(() => {
+                      const pc = l.codigo ? precoCompra.get(l.codigo.trim().toUpperCase()) : undefined
+                      return pc ? formatarMoeda(pc) : '—'
+                    })()}
                   </td>
                   <td className={`${td} text-right font-mono`} title={origensTxt(l.origens)}>
                     {l.custoMedio !== null ? formatarMoeda(l.custoMedio) : '—'}

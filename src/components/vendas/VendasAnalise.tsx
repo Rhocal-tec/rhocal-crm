@@ -11,6 +11,7 @@ import {
   calcularItens,
   clientesParados,
   ehCfopCompra,
+  normCodigo,
   porFornecedor,
   porVendedor,
   ultimaCompraPorProduto,
@@ -117,8 +118,9 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
 
   const [itens, setItens] = useState<ItemVenda[]>([])
   const [notas, setNotas] = useState<NotaVenda[]>([])
-  const [cmc, setCmc] = useState<Map<number, number>>(new Map())
-  const [crmCusto, setCrmCusto] = useState<Map<number, number>>(new Map())
+  const [cmc, setCmc] = useState<Map<string, number>>(new Map())
+  const [crmCusto, setCrmCusto] = useState<Map<string, number>>(new Map())
+  const [codigoPorId, setCodigoPorId] = useState<Map<number, string>>(new Map())
   const [referencia, setReferencia] = useState<Map<string, number>>(new Map())
   const [pedidosCRM, setPedidosCRM] = useState<PedidoCRMVend[]>([])
   const [compras, setCompras] = useState<ItemCompra[]>([])
@@ -157,8 +159,8 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
               .order('id')
               .range(de, ate),
           ),
-          paginar<{ produto_omie_id: number; custo_medio: number }>((de, ate) =>
-            supabase.from('produtos_custo').select('produto_omie_id, custo_medio').order('id').range(de, ate),
+          paginar<{ produto_omie_id: number; produto_codigo: string | null; custo_medio: number }>((de, ate) =>
+            supabase.from('produtos_custo').select('produto_omie_id, produto_codigo, custo_medio').order('id').range(de, ate),
           ),
           paginar<{ chave: string; custo: number }>((de, ate) =>
             supabase.from('produtos_custo_referencia').select('chave, custo').order('id').range(de, ate),
@@ -215,21 +217,27 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
           for (const m of data ?? []) if (m.efetuado_em) ids.add(m.pedido_id)
         }
 
-        const mapaCmc = new Map<number, number>()
+        const mapaCodigo = new Map<number, string>()
+        const mapaCmc = new Map<string, number>()
         for (const c of custos) {
+          const codigo = normCodigo(c.produto_codigo)
+          if (!codigo) continue
+          mapaCodigo.set(c.produto_omie_id, codigo)
           const v = Number(c.custo_medio)
-          if (v > 0) mapaCmc.set(c.produto_omie_id, Math.max(mapaCmc.get(c.produto_omie_id) ?? 0, v))
+          if (v > 0) mapaCmc.set(codigo, Math.max(mapaCmc.get(codigo) ?? 0, v))
         }
-        const mapaCrm = new Map<number, number>()
+        const mapaCrm = new Map<string, number>()
         for (const i of [...itensPedidos].sort((a, b) => (a.criado_em < b.criado_em ? -1 : 1))) {
           const v = Number(i.custo_final ?? 0)
-          if (i.codigo_produto_omie && v > 0) mapaCrm.set(i.codigo_produto_omie, v)
+          const codigo = i.codigo_produto_omie ? mapaCodigo.get(i.codigo_produto_omie) : undefined
+          if (codigo && v > 0) mapaCrm.set(codigo, v)
         }
 
         if (!ativo) return
         setItens(listaItens)
         setNotas(listaNotas)
         setCmc(mapaCmc)
+        setCodigoPorId(mapaCodigo)
         setCrmCusto(mapaCrm)
         setReferencia(new Map(refs.map((r) => [r.chave, Number(r.custo)])))
         setPedidosCRM(pedidos)
@@ -255,10 +263,10 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
   )
   const anterior = useMemo(() => periodoAnterior(periodo), [periodo])
 
-  const precoCompra = useMemo(() => ultimaCompraPorProduto(compras), [compras])
+  const precoCompra = useMemo(() => ultimaCompraPorProduto(compras, codigoPorId), [compras, codigoPorId])
   const fontes: FontesCusto = useMemo(
-    () => ({ referencia, compra: precoCompra, cmc, crm: crmCusto }),
-    [referencia, precoCompra, cmc, crmCusto],
+    () => ({ referencia, compra: precoCompra, cmc, crm: crmCusto, codigoPorId }),
+    [referencia, precoCompra, cmc, crmCusto, codigoPorId],
   )
   const daEmpresa = useCallback(
     (x: { empresa_id: string | null }) => empresaFiltro === 'todas' || x.empresa_id === empresaFiltro,
