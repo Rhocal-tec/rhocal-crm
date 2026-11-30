@@ -8,7 +8,7 @@
 //   compl:     cChaveNFe, nIdNF, nIdPedido, cCodCateg…
 //   nfDestInt: cRazao, cnpj_cpf, nCodCli
 //   det[]:     prod (cProd, xProd, qCom, uCom, vUnCom, vProd, vDesc, NCM, CFOP,
-//              nCMCUnitario, nCMCTotal = custo médio na hora da venda) e
+//              nCMCUnitario = custo médio na hora da venda) e
 //              nfProdInt (nCodProd)
 // A nota inteira também fica guardada em `bruto` (dá para reprocessar sem o Omie).
 
@@ -146,8 +146,11 @@ export function lerItens(n: Obj): ItemLido[] {
     const quantidade = num(prod.qCom ?? achar(prod, /^q(Com|Trib)$|quantidade/i))
     const valorTotal = num(prod.vProd ?? achar(prod, /^vProd$|valor_total/i))
     const unit = num(prod.vUnCom ?? achar(prod, /^vUn(Com|Trib)$|valor_unitario/i))
-    const custoUnitario = num(prod.nCMCUnitario)
-    const custoTotal = num(prod.nCMCTotal) || custoUnitario * quantidade
+    // nCMCUnitario = custo médio do produto na hora da venda. NÃO usar nCMCTotal:
+    // é o valor total do estoque após a saída (vem negativo e enorme quando o
+    // estoque fica negativo). O custo do item é sempre unitário × quantidade.
+    const custoUnitario = Math.abs(num(prod.nCMCUnitario))
+    const custoTotal = custoUnitario * quantidade
     return {
       seq: i + 1,
       produtoOmieId: idProduto > 0 ? idProduto : null,
