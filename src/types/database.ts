@@ -1401,6 +1401,213 @@ export interface Database {
         }
         Relationships: []
       }
+      produtos_custo: {
+        Row: {
+          id: string
+          empresa_id: string
+          produto_omie_id: number
+          produto_codigo: string | null
+          descricao: string | null
+          custo_medio: number
+          preco_cadastro: number
+          saldo: number
+          atualizado_em: string
+        }
+        Insert: {
+          id?: string
+          empresa_id: string
+          produto_omie_id: number
+          produto_codigo?: string | null
+          descricao?: string | null
+          custo_medio?: number
+          preco_cadastro?: number
+          saldo?: number
+          atualizado_em?: string
+        }
+        Update: {
+          id?: string
+          empresa_id?: string
+          produto_omie_id?: number
+          produto_codigo?: string | null
+          descricao?: string | null
+          custo_medio?: number
+          preco_cadastro?: number
+          saldo?: number
+          atualizado_em?: string
+        }
+        Relationships: []
+      }
+      vendas_notas: {
+        Row: {
+          id: string
+          empresa_id: string
+          chave: string
+          tipo: string
+          numero: string | null
+          serie: string | null
+          data_emissao: string | null
+          finalidade: string | null
+          cancelada: boolean
+          devolucao: boolean
+          intercompany: boolean
+          considerar: boolean
+          parte_omie_id: number | null
+          parte_cnpj: string | null
+          parte_nome: string | null
+          pedido_omie_id: number | null
+          valor_total: number
+          valor_produtos: number
+          bruto: Json | null
+          importado_em: string
+        }
+        Insert: {
+          id?: string
+          empresa_id: string
+          chave: string
+          tipo: string
+          numero?: string | null
+          serie?: string | null
+          data_emissao?: string | null
+          finalidade?: string | null
+          cancelada?: boolean
+          devolucao?: boolean
+          intercompany?: boolean
+          considerar?: boolean
+          parte_omie_id?: number | null
+          parte_cnpj?: string | null
+          parte_nome?: string | null
+          pedido_omie_id?: number | null
+          valor_total?: number
+          valor_produtos?: number
+          bruto?: Json | null
+          importado_em?: string
+        }
+        Update: {
+          id?: string
+          empresa_id?: string
+          chave?: string
+          tipo?: string
+          numero?: string | null
+          serie?: string | null
+          data_emissao?: string | null
+          finalidade?: string | null
+          cancelada?: boolean
+          devolucao?: boolean
+          intercompany?: boolean
+          considerar?: boolean
+          parte_omie_id?: number | null
+          parte_cnpj?: string | null
+          parte_nome?: string | null
+          pedido_omie_id?: number | null
+          valor_total?: number
+          valor_produtos?: number
+          bruto?: Json | null
+          importado_em?: string
+        }
+        Relationships: []
+      }
+      vendas_notas_itens: {
+        Row: {
+          id: string
+          nota_id: string
+          empresa_id: string
+          seq: number
+          tipo: string
+          data_emissao: string | null
+          considerar: boolean
+          parte_omie_id: number | null
+          parte_cnpj: string | null
+          parte_nome: string | null
+          produto_omie_id: number | null
+          produto_codigo: string | null
+          descricao: string | null
+          unidade: string | null
+          ncm: string | null
+          cfop: string | null
+          quantidade: number
+          valor_unitario: number
+          valor_total: number
+          desconto: number
+          importado_em: string
+        }
+        Insert: {
+          id?: string
+          nota_id: string
+          empresa_id: string
+          seq: number
+          tipo: string
+          data_emissao?: string | null
+          considerar?: boolean
+          parte_omie_id?: number | null
+          parte_cnpj?: string | null
+          parte_nome?: string | null
+          produto_omie_id?: number | null
+          produto_codigo?: string | null
+          descricao?: string | null
+          unidade?: string | null
+          ncm?: string | null
+          cfop?: string | null
+          quantidade?: number
+          valor_unitario?: number
+          valor_total?: number
+          desconto?: number
+          importado_em?: string
+        }
+        Update: {
+          id?: string
+          nota_id?: string
+          empresa_id?: string
+          seq?: number
+          tipo?: string
+          data_emissao?: string | null
+          considerar?: boolean
+          parte_omie_id?: number | null
+          parte_cnpj?: string | null
+          parte_nome?: string | null
+          produto_omie_id?: number | null
+          produto_codigo?: string | null
+          descricao?: string | null
+          unidade?: string | null
+          ncm?: string | null
+          cfop?: string | null
+          quantidade?: number
+          valor_unitario?: number
+          valor_total?: number
+          desconto?: number
+          importado_em?: string
+        }
+        Relationships: []
+      }
+      vendas_sync: {
+        Row: {
+          id: string
+          empresa_id: string
+          referencia: string
+          notas: number
+          itens: number
+          erro: string | null
+          sincronizado_em: string
+        }
+        Insert: {
+          id?: string
+          empresa_id: string
+          referencia: string
+          notas?: number
+          itens?: number
+          erro?: string | null
+          sincronizado_em?: string
+        }
+        Update: {
+          id?: string
+          empresa_id?: string
+          referencia?: string
+          notas?: number
+          itens?: number
+          erro?: string | null
+          sincronizado_em?: string
+        }
+        Relationships: []
+      }
       cliente_contatos: {
         Row: {
           id: string

@@ -45,6 +45,7 @@ const NAV_ITEMS: { href: string; label: string; check?: (setor: SetorTipo) => bo
   { href: '/busca', label: 'Busca', check: podeUsarKanban },
   { href: '/arquivados', label: 'Arquivados', check: podeUsarKanban },
   { href: '/painel', label: 'Painel', check: (setor) => setor === 'gestor' },
+  { href: '/vendas', label: 'Vendas', check: (setor) => setor === 'gestor' },
   { href: '/produtividade', label: 'Produtividade', check: podeAcessarProdutividade },
   {
     href: '/inteligencia',

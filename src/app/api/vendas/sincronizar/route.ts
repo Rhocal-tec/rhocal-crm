@@ -1,0 +1,245 @@
+import { NextResponse } from 'next/server'
+import { createClient } from '@/lib/supabase/server'
+import { chamarOmie, obterCredenciaisOmiePorSlug, type CredenciaisOmie } from '@/lib/omie/chamar-omie'
+import type { Json } from '@/types/database'
+import { estruturaExemplo, lerItens, lerNota, lista, num, obj, type Obj } from '@/lib/vendas/notas-omie'
+
+// Importa do Omie para o CRM (relatório de Vendas), uma empresa por chamada:
+//   referencia = 'AAAA-MM' -> NF-e emitidas no mês (saídas e entradas) com itens
+//   referencia = 'custos'  -> custo médio (CMC) atual dos produtos no estoque
+// Só leitura no Omie. Só gestor. Reimportar atualiza as mesmas linhas.
+
+export const dynamic = 'force-dynamic'
+export const maxDuration = 60
+
+const BASE = 'https://app.omie.com.br/api/v1'
+const MAX_PAGINAS = 20
+const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+async function chamar(cred: CredenciaisOmie, endpoint: string, call: string, param: Obj): Promise<Obj> {
+  await esperar(300)
+  for (let tentativa = 0; ; tentativa++) {
+    try {
+      return await chamarOmie(`${BASE}/${endpoint}/`, call, param, cred)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : ''
+      if (tentativa < 2 && /consumo|bloque|aguarde|redundante|conectar/i.test(msg)) {
+        await esperar(2500)
+        continue
+      }
+      throw err
+    }
+  }
+}
+
+function emLotes<T>(itens: T[], tamanho: number): T[][] {
+  const r: T[][] = []
+  for (let i = 0; i < itens.length; i += tamanho) r.push(itens.slice(i, i + tamanho))
+  return r
+}
+
+function limitesDoMes(referencia: string): { de: string; ate: string } | null {
+  const m = referencia.match(/^(\d{4})-(\d{2})$/)
+  if (!m) return null
+  const ano = Number(m[1])
+  const mes = Number(m[2])
+  const ultimo = new Date(ano, mes, 0).getDate()
+  return { de: `01/${m[2]}/${ano}`, ate: `${String(ultimo).padStart(2, '0')}/${m[2]}/${ano}` }
+}
+
+export async function POST(request: Request) {
+  const supabase = createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) return NextResponse.json({ erro: 'Não autenticado.' }, { status: 401 })
+  const { data: profile } = await supabase.from('profiles').select('setor').eq('id', user.id).maybeSingle()
+  if (!profile || profile.setor !== 'gestor') return NextResponse.json({ erro: 'Somente gestor.' }, { status: 403 })
+
+  const body = obj(await request.json().catch(() => null))
+  const slug = typeof body.empresaSlug === 'string' ? body.empresaSlug : ''
+  const referencia = typeof body.referencia === 'string' ? body.referencia : ''
+
+  const { data: empresas, error: erroEmpresas } = await supabase.from('empresas').select('id, slug, cnpj')
+  if (erroEmpresas) return NextResponse.json({ erro: erroEmpresas.message }, { status: 500 })
+  const empresa = (empresas ?? []).find((e) => e.slug === slug)
+  if (!empresa) return NextResponse.json({ erro: 'Empresa não encontrada.' }, { status: 400 })
+  const cnpjsProprios = new Set((empresas ?? []).map((e) => e.cnpj.replace(/\D/g, '')).filter(Boolean))
+
+  let cred: CredenciaisOmie
+  try {
+    cred = obterCredenciaisOmiePorSlug(slug)
+  } catch (err) {
+    return NextResponse.json({ erro: err instanceof Error ? err.message : 'Sem credenciais.' }, { status: 400 })
+  }
+
+  async function registrar(notas: number, itens: number, erro: string | null) {
+    await supabase
+      .from('vendas_sync')
+      .upsert(
+        { empresa_id: empresa!.id, referencia, notas, itens, erro, sincronizado_em: new Date().toISOString() },
+        { onConflict: 'empresa_id,referencia' },
+      )
+  }
+
+  try {
+    // ===== Custo médio dos produtos =====
+    if (referencia === 'custos') {
+      const hoje = new Date()
+      const data = `${String(hoje.getDate()).padStart(2, '0')}/${String(hoje.getMonth() + 1).padStart(2, '0')}/${hoje.getFullYear()}`
+      const linhas: {
+        empresa_id: string
+        produto_omie_id: number
+        produto_codigo: string | null
+        descricao: string | null
+        custo_medio: number
+        preco_cadastro: number
+        saldo: number
+        atualizado_em: string
+      }[] = []
+      for (let pagina = 1; pagina <= MAX_PAGINAS; pagina++) {
+        const r = await chamar(cred, 'estoque/consulta', 'ListarPosEstoque', {
+          nPagina: pagina,
+          nRegPorPagina: 100,
+          dDataPosicao: data,
+          cExibeTodos: 'N',
+          codigo_local_estoque: 0,
+        })
+        const produtos = lista(r.produtos)
+        for (const p of produtos) {
+          const id = num(p.nCodProd)
+          if (id <= 0) continue
+          linhas.push({
+            empresa_id: empresa.id,
+            produto_omie_id: id,
+            produto_codigo: typeof p.cCodigo === 'string' ? p.cCodigo : null,
+            descricao: typeof p.cDescricao === 'string' ? p.cDescricao : null,
+            custo_medio: num(p.nCMC),
+            preco_cadastro: num(p.nPrecoUnitario),
+            saldo: num(p.nSaldo),
+            atualizado_em: new Date().toISOString(),
+          })
+        }
+        if (produtos.length < 100) break
+      }
+      for (const lote of emLotes(linhas, 500)) {
+        const { error } = await supabase.from('produtos_custo').upsert(lote, { onConflict: 'empresa_id,produto_omie_id' })
+        if (error) throw new Error(error.message)
+      }
+      await registrar(0, linhas.length, null)
+      return NextResponse.json({
+        ok: true,
+        produtos: linhas.length,
+        com_custo: linhas.filter((l) => l.custo_medio > 0).length,
+      })
+    }
+
+    // ===== Notas fiscais do mês =====
+    const limites = limitesDoMes(referencia)
+    if (!limites) return NextResponse.json({ erro: 'Referência inválida.' }, { status: 400 })
+
+    const base: Obj = { registros_por_pagina: 100, apenas_importado_api: 'N', dEmiInicial: limites.de, dEmiFinal: limites.ate }
+    const primeira = await chamar(cred, 'produtos/nfconsultar', 'ListarNF', { ...base, pagina: 1 })
+    const notasBrutas = [...lista(primeira.nfCadastro)]
+    const totalPaginas = Math.max(1, num(primeira.total_de_paginas))
+    for (let p = 2; p <= Math.min(totalPaginas, MAX_PAGINAS); p++) {
+      const r = await chamar(cred, 'produtos/nfconsultar', 'ListarNF', { ...base, pagina: p })
+      notasBrutas.push(...lista(r.nfCadastro))
+    }
+
+    const lidas = notasBrutas.map((bruto) => {
+      const nota = lerNota(bruto, cnpjsProprios)
+      const intercompany = !!nota.parte.cnpj && cnpjsProprios.has(nota.parte.cnpj)
+      const considerar = nota.tipo === 'saida' && !nota.cancelada && !nota.devolucao && !intercompany
+      return { bruto, nota, intercompany, considerar, itens: lerItens(bruto) }
+    })
+
+    const idPorChave = new Map<string, string>()
+    for (const lote of emLotes(lidas, 100)) {
+      const { data, error } = await supabase
+        .from('vendas_notas')
+        .upsert(
+          lote.map(({ bruto, nota, intercompany, considerar }) => ({
+            empresa_id: empresa.id,
+            chave: nota.chave,
+            tipo: nota.tipo,
+            numero: nota.numero,
+            serie: nota.serie,
+            data_emissao: nota.dataEmissao,
+            finalidade: nota.finalidade,
+            cancelada: nota.cancelada,
+            devolucao: nota.devolucao,
+            intercompany,
+            considerar,
+            parte_omie_id: nota.parte.omieId,
+            parte_cnpj: nota.parte.cnpj,
+            parte_nome: nota.parte.nome,
+            pedido_omie_id: nota.pedidoOmieId,
+            valor_total: nota.valorTotal,
+            valor_produtos: nota.valorProdutos,
+            bruto: bruto as Json,
+            importado_em: new Date().toISOString(),
+          })),
+          { onConflict: 'empresa_id,chave' },
+        )
+        .select('id, chave')
+      if (error) throw new Error(error.message)
+      for (const r of data ?? []) idPorChave.set(r.chave, r.id)
+    }
+
+    const itensLinhas = lidas.flatMap(({ nota, considerar, itens }) => {
+      const notaId = idPorChave.get(nota.chave)
+      if (!notaId) return []
+      return itens.map((it) => ({
+        nota_id: notaId,
+        empresa_id: empresa.id,
+        seq: it.seq,
+        tipo: nota.tipo,
+        data_emissao: nota.dataEmissao,
+        considerar,
+        parte_omie_id: nota.parte.omieId,
+        parte_cnpj: nota.parte.cnpj,
+        parte_nome: nota.parte.nome,
+        produto_omie_id: it.produtoOmieId,
+        produto_codigo: it.produtoCodigo,
+        descricao: it.descricao,
+        unidade: it.unidade,
+        ncm: it.ncm,
+        cfop: it.cfop,
+        quantidade: it.quantidade,
+        valor_unitario: it.valorUnitario,
+        valor_total: it.valorTotal,
+        desconto: it.desconto,
+        importado_em: new Date().toISOString(),
+      }))
+    })
+    for (const lote of emLotes(itensLinhas, 300)) {
+      const { error } = await supabase.from('vendas_notas_itens').upsert(lote, { onConflict: 'nota_id,seq' })
+      if (error) throw new Error(error.message)
+    }
+
+    await registrar(lidas.length, itensLinhas.length, null)
+
+    const consideradas = lidas.filter((l) => l.considerar)
+    const primeiraSaida = notasBrutas.find((_, i) => lidas[i].nota.tipo === 'saida')
+    return NextResponse.json({
+      ok: true,
+      notas: lidas.length,
+      saidas: lidas.filter((l) => l.nota.tipo === 'saida').length,
+      entradas: lidas.filter((l) => l.nota.tipo === 'entrada').length,
+      canceladas: lidas.filter((l) => l.nota.cancelada).length,
+      devolucoes: lidas.filter((l) => l.nota.devolucao).length,
+      entre_empresas: lidas.filter((l) => l.intercompany).length,
+      vendas_consideradas: consideradas.length,
+      valor_vendas: Math.round(consideradas.reduce((s, l) => s + l.nota.valorTotal, 0) * 100) / 100,
+      itens: itensLinhas.length,
+      itens_sem_codigo_produto: itensLinhas.filter((i) => !i.produto_omie_id).length,
+      notas_sem_cliente: lidas.filter((l) => !l.nota.parte.cnpj && !l.nota.parte.omieId).length,
+      exemplo: primeiraSaida ? estruturaExemplo(primeiraSaida) : null,
+    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erro desconhecido'
+    await registrar(0, 0, msg)
+    return NextResponse.json({ erro: msg }, { status: 500 })
+  }
+}
