@@ -5,6 +5,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { createClient as createClientSessao } from "@/lib/supabase/server";
 
 const MOBCALL_API_URL = process.env.MOBCALL_API_URL!; // ex: https://api.mobcall.com/v2.2
 const MOBCALL_API_KEY = process.env.MOBCALL_API_KEY!; // NUNCA hardcode — só via env
@@ -16,12 +17,22 @@ const supabase = createClient(
 
 export async function POST(req: NextRequest) {
   try {
-    const { numero_destino, oportunidade_id, usuario_id, device, empresa_id } =
-      await req.json();
+    // Só quem está logado no CRM pode disparar ligação, e sempre em nome de si
+    // mesmo: o usuário vem da sessão, nunca do corpo da requisição.
+    const sessao = createClientSessao();
+    const {
+      data: { user },
+    } = await sessao.auth.getUser();
+    if (!user) {
+      return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
+    }
+    const usuario_id = user.id;
 
-    if (!numero_destino || !usuario_id) {
+    const { numero_destino, oportunidade_id, device, empresa_id } = await req.json();
+
+    if (!numero_destino) {
       return NextResponse.json(
-        { error: "numero_destino e usuario_id são obrigatórios" },
+        { error: "numero_destino é obrigatório" },
         { status: 400 }
       );
     }
