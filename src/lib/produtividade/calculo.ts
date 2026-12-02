@@ -32,7 +32,48 @@ export interface PedidoProdutividade {
   criado_por: string
   criado_em: string
   status: PedidoStatus
+  numero?: number
+  cliente_nome?: string
 }
+
+// Registro por trás de cada número (drill-down ao clicar no contador).
+export interface DetalheProdutividade {
+  id: string
+  tipo: 'pedido' | 'tarefa' | 'oportunidade' | 'outro'
+  quando: string | null // timestamp ISO ou data 'AAAA-MM-DD'
+  rotuloData: string // ex.: 'criado em', 'efetuado em', 'prevista para'
+  hora?: string | null // hora prevista da tarefa ('HH:MM')
+  numero?: number | null
+  cliente?: string | null
+  descricao?: string | null
+  status?: string | null
+  valor?: number | null
+}
+
+export type ChavePedidoDetalhe =
+  | 'propostas'
+  | 'faturados'
+  | 'naoFaturados'
+  | 'pendentes'
+  | 'cancelados'
+  | 'cotados'
+  | 'aprovados'
+  | 'entregues'
+
+export type ChaveTarefaDetalhe =
+  | 'novaTarefa'
+  | 'hoje'
+  | 'futuras'
+  | 'concluidas'
+  | 'atrasadas'
+  | 'oportunidades'
+  | 'oportunidadesConcluidas'
+
+const listasVazias = <K extends string>(chaves: K[]) =>
+  Object.fromEntries(chaves.map((k) => [k, [] as DetalheProdutividade[]])) as Record<K, DetalheProdutividade[]>
+
+const CHAVES_PEDIDO: ChavePedidoDetalhe[] = ['propostas', 'faturados', 'naoFaturados', 'pendentes', 'cancelados', 'cotados', 'aprovados', 'entregues']
+const CHAVES_TAREFA: ChaveTarefaDetalhe[] = ['novaTarefa', 'hoje', 'futuras', 'concluidas', 'atrasadas', 'oportunidades', 'oportunidadesConcluidas']
 
 // Primeira chegada do pedido a cada etapa (ou posterior) — fn_pedidos_marcos.
 export interface MarcosPedido {
@@ -59,6 +100,7 @@ export interface MetricasProdutividade {
   cotados: number
   aprovados: number
   entregues: number
+  detalhes: Record<ChavePedidoDetalhe, DetalheProdutividade[]>
 }
 
 export function novasMetricas(): MetricasProdutividade {
@@ -77,6 +119,7 @@ export function novasMetricas(): MetricasProdutividade {
     cotados: 0,
     aprovados: 0,
     entregues: 0,
+    detalhes: listasVazias(CHAVES_PEDIDO),
   }
 }
 
@@ -146,11 +189,23 @@ export function agregarProdutividade(params: {
     const valor = valorPorPedido.get(p.id) ?? 0
     const marco = marcos.get(p.id)
     const efetuado = marco?.efetuado_em ?? null
+    const item = (quando: string | null, rotuloData: string): DetalheProdutividade => ({
+      id: p.id,
+      tipo: 'pedido',
+      quando,
+      rotuloData,
+      numero: p.numero ?? null,
+      cliente: p.cliente_nome ?? null,
+      status: p.status,
+      valor,
+    })
 
     if (dentro(efetuado, inicio, fim)) {
+      const it = item(efetuado, 'efetuado em')
       somar(p.criado_por, (m) => {
         m.faturados += 1
         m.faturadoValor += valor
+        m.detalhes.faturados.push(it)
       })
     }
     if (marco) {
@@ -158,19 +213,33 @@ export function agregarProdutividade(params: {
       const aprovado = dentro(marco.aprovado_em, inicio, fim)
       const entregue = dentro(marco.entregue_em, inicio, fim)
       if (cotado || aprovado || entregue) {
+        const itCot = item(marco.cotado_em, 'cotado em')
+        const itApr = item(marco.aprovado_em, 'aprovado em')
+        const itEnt = item(marco.entregue_em, 'entregue em')
         somar(p.criado_por, (m) => {
-          if (cotado) m.cotados += 1
-          if (aprovado) m.aprovados += 1
-          if (entregue) m.entregues += 1
+          if (cotado) {
+            m.cotados += 1
+            m.detalhes.cotados.push(itCot)
+          }
+          if (aprovado) {
+            m.aprovados += 1
+            m.detalhes.aprovados.push(itApr)
+          }
+          if (entregue) {
+            m.entregues += 1
+            m.detalhes.entregues.push(itEnt)
+          }
         })
       }
     }
 
     if (!dentro(p.criado_em, inicio, fim)) continue
 
+    const itCriado = item(p.criado_em, 'criado em')
     somar(p.criado_por, (m) => {
       m.propostas += 1
       m.propostasValor += valor
+      m.detalhes.propostas.push(itCriado)
       // Status atual também vale como prova de efetuação (salvaguarda pra
       // pedido sem rastro no audit_log).
       if (efetuado || p.status === 'PEDIDO_EFETUADO' || p.status === 'ENTREGUE') {
@@ -178,13 +247,17 @@ export function agregarProdutividade(params: {
       } else if (p.status === 'APROVADO_CLIENTE') {
         m.naoFaturados += 1
         m.naoFaturadoValor += valor
+        m.detalhes.naoFaturados.push(itCriado)
       } else if (STATUS_PENDENTE.includes(p.status)) {
         m.pendentes += 1
         m.pendentesValor += valor
+        m.detalhes.pendentes.push(itCriado)
       } else if (p.status === 'PERDIDO') {
         m.perdidos += 1
+        m.detalhes.cancelados.push(itCriado)
       } else if (p.status === 'ARQUIVADO') {
         m.arquivadosSemEfetuar += 1
+        m.detalhes.cancelados.push(itCriado)
       }
     })
   }
@@ -223,6 +296,7 @@ export interface TarefaProdutividade {
   concluida_em?: string | null
   criado_por?: string | null
   omie_tarefa_id?: number | null
+  hora_prevista?: string | null
 }
 
 export interface OportunidadeProdutividade {
@@ -234,6 +308,7 @@ export interface OportunidadeProdutividade {
   status: string
   ultima_movimentacao: string
   cliente_nome: string
+  numero?: number
 }
 
 export interface TarefaAtrasada {
@@ -252,6 +327,7 @@ export interface MetricasTarefas {
   oportunidades: number
   oportunidadesConcluidas: number
   atrasadasLista: TarefaAtrasada[]
+  detalhes: Record<ChaveTarefaDetalhe, DetalheProdutividade[]>
 }
 
 export function novasMetricasTarefas(): MetricasTarefas {
@@ -264,6 +340,7 @@ export function novasMetricasTarefas(): MetricasTarefas {
     oportunidades: 0,
     oportunidadesConcluidas: 0,
     atrasadasLista: [],
+    detalhes: listasVazias(CHAVES_TAREFA),
   }
 }
 
@@ -301,13 +378,26 @@ export function agregarTarefasOportunidades(params: {
     return data ? data >= inicioISO && data < fimISO : dentro(t.criado_em, inicio, fim)
   }
 
+  const itemTarefa = (t: TarefaProdutividade, quando: string | null, rotuloData: string): DetalheProdutividade => ({
+    id: t.id,
+    tipo: 'tarefa',
+    quando,
+    rotuloData,
+    hora: rotuloData === 'prevista para' ? t.hora_prevista ?? null : null,
+    cliente: t.cliente_nome ?? (t.oportunidade_id ? nomeOportunidade.get(t.oportunidade_id) ?? null : null),
+    descricao: t.descricao,
+    status: t.situacao,
+  })
+
   for (const t of tarefasPeriodo) {
     // Nova tarefa: de quem ficou como responsável; sem responsável, de quem criou
     // (menos as importadas do Omie, cujo "criador" é só quem rodou a importação).
     if (dentro(t.criado_em, inicio, fim)) {
       const dono = t.responsavel ?? (t.omie_tarefa_id ? null : t.criado_por ?? null)
+      const it = itemTarefa(t, t.criado_em, 'criada em')
       somar(dono, (m) => {
         m.novaTarefa += 1
+        m.detalhes.novaTarefa.push(it)
       })
     }
     if (t.situacao === 'Cancelada') continue
@@ -316,21 +406,26 @@ export function agregarTarefasOportunidades(params: {
       // tarefas antigas, sem esse registro, seguem o responsável e a data prevista.
       const noMesDaConclusao = t.concluida_em ? dentro(t.concluida_em, inicio, fim) : noMes(t)
       if (noMesDaConclusao) {
+        const it = t.concluida_em ? itemTarefa(t, t.concluida_em, 'concluída em') : itemTarefa(t, t.data_prevista ?? t.criado_em, 'prevista para')
         somar(t.concluida_por ?? t.responsavel, (m) => {
           m.concluidas += 1
+          m.detalhes.concluidas.push(it)
         })
       }
       continue
     }
     if (!noMes(t)) continue
     const prazo = classificarPrazo(t)
+    const itPrev = itemTarefa(t, t.data_prevista ?? t.criado_em, 'prevista para')
     if (prazo === 'HOJE') {
       somar(t.responsavel, (m) => {
         m.hoje += 1
+        m.detalhes.hoje.push(itPrev)
       })
     } else if (prazo === 'FUTURAS') {
       somar(t.responsavel, (m) => {
         m.futuras += 1
+        m.detalhes.futuras.push(itPrev)
       })
     } else if (prazo === 'ATRASADAS') {
       const item: TarefaAtrasada = {
@@ -342,6 +437,7 @@ export function agregarTarefasOportunidades(params: {
       somar(t.responsavel, (m) => {
         m.atrasadas += 1
         m.atrasadasLista.push(item)
+        m.detalhes.atrasadas.push(itPrev)
       })
     }
   }
@@ -366,14 +462,31 @@ export function agregarTarefasOportunidades(params: {
     // fique com outra pessoa).
     const responsavel = o.criado_por
     const ganhaNoMes = o.status === 'GANHO' && dentro(o.ultima_movimentacao, inicio, fim)
+    const itOp: DetalheProdutividade = {
+      id: o.id,
+      tipo: 'oportunidade',
+      quando: o.criado_em,
+      rotuloData: 'criada em',
+      numero: o.numero ?? null,
+      cliente: o.cliente_nome,
+      status: o.status,
+      descricao: dentro(o.criado_em, inicio, fim)
+        ? 'Criada no período'
+        : dentro(o.ultima_movimentacao, inicio, fim)
+          ? 'Movimentada no período'
+          : 'Com tarefa no período',
+    }
     somar(responsavel, (m) => {
       m.oportunidades += 1
+      m.detalhes.oportunidades.push(itOp)
     })
     // Concluída (GANHO) conta para quem concluiu — quem fez a última
     // movimentação —, mesmo que outra pessoa tenha criado a oportunidade.
     if (ganhaNoMes) {
+      const itGanho: DetalheProdutividade = { ...itOp, quando: o.ultima_movimentacao, rotuloData: 'ganha em', descricao: 'Convertida em orçamento' }
       somar(o.movido_por ?? o.criado_por, (m) => {
         m.oportunidadesConcluidas += 1
+        m.detalhes.oportunidadesConcluidas.push(itGanho)
       })
     }
   }

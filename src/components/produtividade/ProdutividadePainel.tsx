@@ -13,6 +13,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/contexts/AuthContext'
+import { DetalheContadorModal } from './DetalheContador'
+import { DESTINOS_REPASSE, FASE_LABELS, RESULTADOS_REPASSE } from '@/lib/cs/constantes'
 import { useEmpresa } from '@/contexts/EmpresaContext'
 import { formatarDataSomente, formatarMoeda } from '@/lib/kanban/formatacao'
 import {
@@ -28,6 +30,7 @@ import {
   type MarcosPedido,
   type MetricasProdutividade,
   type MetricasTarefas,
+  type DetalheProdutividade,
   type OportunidadeProdutividade,
   type PedidoProdutividade,
   type TarefaProdutividade,
@@ -157,72 +160,93 @@ function Indicador({ rotulo, valor, detalhe }: { rotulo: string; valor: string; 
   )
 }
 
-function Somatoria({ m }: { m: MetricasProdutividade }) {
-  const itens: { rotulo: string; qtd: number; detalhe: string }[] = [
-    { rotulo: 'Propostas montadas', qtd: m.propostas, detalhe: formatarMoeda(m.propostasValor) },
-    { rotulo: 'Pedidos faturados', qtd: m.faturados, detalhe: formatarMoeda(m.faturadoValor) },
-    { rotulo: 'Não faturados', qtd: m.naoFaturados, detalhe: formatarMoeda(m.naoFaturadoValor) },
-    { rotulo: 'Pendentes', qtd: m.pendentes, detalhe: formatarMoeda(m.pendentesValor) },
+function Somatoria({ m, nome }: { m: MetricasProdutividade; nome: string }) {
+  const [aberto, setAberto] = useState<{ titulo: string; itens: DetalheProdutividade[] } | null>(null)
+  const itens: { rotulo: string; qtd: number; detalhe: string; detalhes: DetalheProdutividade[] }[] = [
+    { rotulo: 'Propostas montadas', qtd: m.propostas, detalhe: formatarMoeda(m.propostasValor), detalhes: m.detalhes.propostas },
+    { rotulo: 'Pedidos faturados', qtd: m.faturados, detalhe: formatarMoeda(m.faturadoValor), detalhes: m.detalhes.faturados },
+    { rotulo: 'Não faturados', qtd: m.naoFaturados, detalhe: formatarMoeda(m.naoFaturadoValor), detalhes: m.detalhes.naoFaturados },
+    { rotulo: 'Pendentes', qtd: m.pendentes, detalhe: formatarMoeda(m.pendentesValor), detalhes: m.detalhes.pendentes },
     {
       rotulo: 'Cancelados',
       qtd: cancelados(m),
       detalhe: `${m.perdidos} perdidos · ${m.arquivadosSemEfetuar} arquivados`,
+      detalhes: m.detalhes.cancelados,
     },
   ]
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
       {itens.map((i) => (
-        <div key={i.rotulo} className="rounded-md bg-surface-alt px-3 py-2.5">
+        <button
+          key={i.rotulo}
+          type="button"
+          onClick={() => setAberto({ titulo: `${i.rotulo} — ${nome}`, itens: i.detalhes })}
+          title="Clique para ver os registros"
+          className="rounded-md bg-surface-alt px-3 py-2.5 text-left ring-1 ring-inset ring-transparent transition-colors hover:ring-accent-primary/60"
+        >
           <p className="text-xs text-muted">{i.rotulo}</p>
           <p className="mt-1 font-mono text-lg font-semibold text-primary">{i.qtd}</p>
           <p className="text-xs text-muted">{i.detalhe}</p>
-        </div>
+        </button>
       ))}
+      <DetalheContadorModal titulo={aberto?.titulo ?? null} itens={aberto?.itens ?? []} onClose={() => setAberto(null)} />
     </div>
   )
 }
 
 function Contadores({
   itens,
+  nome,
 }: {
-  itens: { rotulo: string; valor: number | null; destaque?: boolean; dica?: string }[]
+  itens: { rotulo: string; valor: number | null; destaque?: boolean; dica?: string; detalhes?: DetalheProdutividade[] }[]
+  nome: string
 }) {
+  const [aberto, setAberto] = useState<{ titulo: string; itens: DetalheProdutividade[] } | null>(null)
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-      {itens.map((i) => (
-        <div
-          key={i.rotulo}
-          title={i.dica}
-          className={`rounded-md px-3 py-2.5 ${
-            i.destaque ? 'bg-accent-danger/15 ring-1 ring-inset ring-accent-danger/40' : 'bg-surface-alt'
-          }`}
-        >
-          <p className="text-xs text-muted">{i.rotulo}</p>
-          <p className={`mt-1 font-mono text-lg font-semibold ${i.destaque ? 'text-accent-danger' : 'text-primary'}`}>
-            {i.valor === null ? '—' : i.valor}
-          </p>
-        </div>
-      ))}
+      {itens.map((i) => {
+        const clicavel = !!i.detalhes && i.valor !== null
+        return (
+          <button
+            key={i.rotulo}
+            type="button"
+            disabled={!clicavel}
+            onClick={() => clicavel && setAberto({ titulo: `${i.rotulo} — ${nome}`, itens: i.detalhes ?? [] })}
+            title={clicavel ? `${i.dica ? `${i.dica} · ` : ''}Clique para ver os registros` : i.dica}
+            className={`rounded-md px-3 py-2.5 text-left ring-1 ring-inset transition-colors ${
+              i.destaque ? 'bg-accent-danger/15 ring-accent-danger/40' : 'bg-surface-alt ring-transparent'
+            } ${clicavel ? 'hover:ring-accent-primary/60' : 'cursor-default'}`}
+          >
+            <p className="text-xs text-muted">{i.rotulo}</p>
+            <p className={`mt-1 font-mono text-lg font-semibold ${i.destaque ? 'text-accent-danger' : 'text-primary'}`}>
+              {i.valor === null ? '—' : i.valor}
+            </p>
+          </button>
+        )
+      })}
+      <DetalheContadorModal titulo={aberto?.titulo ?? null} itens={aberto?.itens ?? []} onClose={() => setAberto(null)} />
     </div>
   )
 }
 
 // Grupo 1 — Tarefas e Oportunidades (critérios em calculo.ts).
-function GrupoTarefas({ t }: { t: MetricasTarefas }) {
+function GrupoTarefas({ t, nome }: { t: MetricasTarefas; nome: string }) {
   return (
     <div>
       <Contadores
+        nome={nome}
         itens={[
-          { rotulo: 'Nova Tarefa', valor: t.novaTarefa, dica: 'Tarefas criadas no mês' },
-          { rotulo: 'Hoje', valor: t.hoje },
-          { rotulo: 'Tarefas Futuras', valor: t.futuras },
-          { rotulo: 'Concluídas', valor: t.concluidas, dica: 'Só Realizada — Cancelada não conta' },
-          { rotulo: 'Atrasadas', valor: t.atrasadas, destaque: t.atrasadas > 0 },
-          { rotulo: 'Oportunidades', valor: t.oportunidades, dica: 'Oportunidades com atividade no mês' },
+          { rotulo: 'Nova Tarefa', valor: t.novaTarefa, dica: 'Tarefas criadas no mês', detalhes: t.detalhes.novaTarefa },
+          { rotulo: 'Hoje', valor: t.hoje, detalhes: t.detalhes.hoje },
+          { rotulo: 'Tarefas Futuras', valor: t.futuras, detalhes: t.detalhes.futuras },
+          { rotulo: 'Concluídas', valor: t.concluidas, dica: 'Só Realizada — Cancelada não conta', detalhes: t.detalhes.concluidas },
+          { rotulo: 'Atrasadas', valor: t.atrasadas, destaque: t.atrasadas > 0, detalhes: t.detalhes.atrasadas },
+          { rotulo: 'Oportunidades', valor: t.oportunidades, dica: 'Oportunidades com atividade no mês', detalhes: t.detalhes.oportunidades },
           {
             rotulo: 'Oport. Concluídas',
             valor: t.oportunidadesConcluidas,
             dica: 'Viraram GANHO (Convertida em Orçamento) no mês',
+            detalhes: t.detalhes.oportunidadesConcluidas,
           },
         ]}
       />
@@ -247,15 +271,16 @@ function GrupoTarefas({ t }: { t: MetricasTarefas }) {
 
 // Grupo 2 — Orçamentos e Pedidos. Sem os marcos completos (migração 0033
 // ainda não rodada), Cotados/Aprovados/Entregues ficam "—" em vez de zero.
-function GrupoPedidos({ m, marcosCompletos }: { m: MetricasProdutividade; marcosCompletos: boolean }) {
+function GrupoPedidos({ m, marcosCompletos, nome }: { m: MetricasProdutividade; marcosCompletos: boolean; nome: string }) {
   return (
     <Contadores
+      nome={nome}
       itens={[
-        { rotulo: 'Orçamentos', valor: m.propostas, dica: 'Criados no mês (diretos + normais)' },
-        { rotulo: 'Orçamentos Cotados', valor: marcosCompletos ? m.cotados : null },
-        { rotulo: 'Pedidos Aprovados', valor: marcosCompletos ? m.aprovados : null },
-        { rotulo: 'Pedidos Efetuados', valor: m.faturados },
-        { rotulo: 'Pedidos Entregues', valor: marcosCompletos ? m.entregues : null },
+        { rotulo: 'Orçamentos', valor: m.propostas, dica: 'Criados no mês (diretos + normais)', detalhes: m.detalhes.propostas },
+        { rotulo: 'Orçamentos Cotados', valor: marcosCompletos ? m.cotados : null, detalhes: m.detalhes.cotados },
+        { rotulo: 'Pedidos Aprovados', valor: marcosCompletos ? m.aprovados : null, detalhes: m.detalhes.aprovados },
+        { rotulo: 'Pedidos Efetuados', valor: m.faturados, detalhes: m.detalhes.faturados },
+        { rotulo: 'Pedidos Entregues', valor: marcosCompletos ? m.entregues : null, detalhes: m.detalhes.entregues },
       ]}
     />
   )
@@ -320,15 +345,105 @@ function CardVendedora({
         </p>
       )}
       <div className="mt-4">
-        <Somatoria m={m} />
+        <Somatoria m={m} nome={nome} />
       </div>
       <h4 className="mt-4 text-xs font-medium uppercase tracking-wide text-muted">Tarefas e Oportunidades</h4>
       <div className="mt-2">
-        <GrupoTarefas t={t} />
+        <GrupoTarefas t={t} nome={nome} />
       </div>
       <h4 className="mt-4 text-xs font-medium uppercase tracking-wide text-muted">Orçamentos e Pedidos</h4>
       <div className="mt-2">
-        <GrupoPedidos m={m} marcosCompletos={marcosCompletos} />
+        <GrupoPedidos m={m} marcosCompletos={marcosCompletos} nome={nome} />
+      </div>
+      <SecaoWhatsapp perfilId={perfilId} dados={whatsapp} carregando={carregandoWhatsapp} />
+    </div>
+  )
+}
+
+// ===== Outros setores (CS e Compras) — só gestor =====
+
+interface DadosOutroSetor {
+  cs: {
+    atendimentos: DetalheProdutividade[]
+    comRetorno: DetalheProdutividade[]
+    semRetorno: DetalheProdutividade[]
+    reclamacoes: DetalheProdutividade[]
+    repasses: DetalheProdutividade[]
+    repassesFechados: DetalheProdutividade[]
+  }
+  compras: { cotacoes: DetalheProdutividade[]; horasMedias: number | null }
+}
+
+function novoDadosOutroSetor(): DadosOutroSetor {
+  return {
+    cs: { atendimentos: [], comRetorno: [], semRetorno: [], reclamacoes: [], repasses: [], repassesFechados: [] },
+    compras: { cotacoes: [], horasMedias: null },
+  }
+}
+
+const rotuloDestino = (v: string) => DESTINOS_REPASSE.find((d) => d.valor === v)?.label ?? v
+const rotuloResultado = (v: string) => RESULTADOS_REPASSE.find((d) => d.valor === v)?.label ?? v
+
+function CardOutroSetor({
+  nome,
+  setor,
+  dados,
+  t,
+  perfilId,
+  whatsapp,
+  carregandoWhatsapp,
+}: {
+  nome: string
+  setor: string
+  dados: DadosOutroSetor
+  t: MetricasTarefas
+  perfilId: string
+  whatsapp: RespostaWhatsappProdutividade | null
+  carregandoWhatsapp: boolean
+}) {
+  const ehCs = setor === 'cs'
+  return (
+    <div className="rounded-lg border border-white/10 bg-surface p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="font-heading text-lg font-semibold tracking-wide text-primary">{nome}</h3>
+        <span className="text-xs text-muted">{ehCs ? 'CS / pós-venda' : 'Compras'}</span>
+      </div>
+      <h4 className="mt-4 text-xs font-medium uppercase tracking-wide text-muted">{ehCs ? 'Atendimentos do CS' : 'Cotações'}</h4>
+      <div className="mt-2">
+        {ehCs ? (
+          <Contadores
+            nome={nome}
+            itens={[
+              { rotulo: 'Atendimentos', valor: dados.cs.atendimentos.length, dica: 'Contatos finalizados no período', detalhes: dados.cs.atendimentos },
+              { rotulo: 'Com retorno', valor: dados.cs.comRetorno.length, detalhes: dados.cs.comRetorno },
+              { rotulo: 'Sem retorno', valor: dados.cs.semRetorno.length, detalhes: dados.cs.semRetorno },
+              { rotulo: 'Reclamações abertas', valor: dados.cs.reclamacoes.length, detalhes: dados.cs.reclamacoes },
+              { rotulo: 'Repasses feitos', valor: dados.cs.repasses.length, detalhes: dados.cs.repasses },
+              { rotulo: 'Repasses que viraram pedido', valor: dados.cs.repassesFechados.length, detalhes: dados.cs.repassesFechados },
+            ]}
+          />
+        ) : (
+          <Contadores
+            nome={nome}
+            itens={[
+              {
+                rotulo: 'Cotações entregues',
+                valor: dados.compras.cotacoes.length,
+                dica: 'Orçamentos que ele passou para Orçamento Cotado no período',
+                detalhes: dados.compras.cotacoes,
+              },
+              {
+                rotulo: 'Tempo médio de cotação (h)',
+                valor: dados.compras.horasMedias === null ? null : Math.round(dados.compras.horasMedias * 10) / 10,
+                dica: 'Da criação do orçamento até ficar cotado',
+              },
+            ]}
+          />
+        )}
+      </div>
+      <h4 className="mt-4 text-xs font-medium uppercase tracking-wide text-muted">Tarefas</h4>
+      <div className="mt-2">
+        <GrupoTarefas t={t} nome={nome} />
       </div>
       <SecaoWhatsapp perfilId={perfilId} dados={whatsapp} carregando={carregandoWhatsapp} />
     </div>
@@ -408,7 +523,7 @@ export function ProdutividadePainel() {
       try {
         const inicio = new Date(limInicioMs)
         const fim = new Date(limFimMs)
-        const colunas = 'id, criado_por, criado_em, status'
+        const colunas = 'id, criado_por, criado_em, status, numero, cliente_nome'
 
         const [criadosNoMes, { mapa: mapaMarcos, completos }] = await Promise.all([
           paginar<PedidoProdutividade>((de, ate) =>
@@ -517,7 +632,7 @@ export function ProdutividadePainel() {
       try {
         const inicio = new Date(limInicioMs)
         const fim = new Date(limFimMs)
-        const colunasBase = 'id, oportunidade_id, responsavel, situacao, data_prevista, criado_em, descricao, cliente_nome'
+        const colunasBase = 'id, oportunidade_id, responsavel, situacao, data_prevista, hora_prevista, criado_em, descricao, cliente_nome'
         // Com quem concluiu/criou (migração 0036). Se a coluna ainda não existir
         // no banco, cai para as colunas antigas em vez de quebrar o painel.
         const colunasNovas = `${colunasBase}, concluida_por, concluida_em, criado_por, omie_tarefa_id`
@@ -558,7 +673,7 @@ export function ProdutividadePainel() {
           paginar<OportunidadeProdutividade>((de, ate) =>
             supabase
               .from('oportunidades')
-              .select('id, criado_por, movido_por, criado_em, status, ultima_movimentacao, cliente_nome')
+              .select('id, numero, criado_por, movido_por, criado_em, status, ultima_movimentacao, cliente_nome')
               .eq('empresa_id', empresaId)
               .order('id')
               .range(de, ate),
@@ -666,6 +781,155 @@ export function ProdutividadePainel() {
         .sort((a, b) => b.m.faturadoValor - a.m.faturadoValor || a.nome.localeCompare(b.nome)),
     [profiles, porFuncionario, tarefas],
   )
+
+  // CS e Compras (só gestor): quadro com os números da área de cada um.
+  const outrosSetores = useMemo(
+    () => profiles.filter((p) => (p.setor === 'cs' || p.setor === 'compras') && p.ativo).sort((a, b) => a.nome.localeCompare(b.nome)),
+    [profiles],
+  )
+  const [dadosOutros, setDadosOutros] = useState<Map<string, DadosOutroSetor>>(new Map())
+  useEffect(() => {
+    if (!ehGestor || !empresaAtiva || outrosSetores.length === 0) return
+    const empresaId = empresaAtiva.id
+    let ativo = true
+    async function carregarOutros() {
+      const ini = new Date(limInicioMs).toISOString()
+      const fim = new Date(limFimMs).toISOString()
+      const idsCs = outrosSetores.filter((p) => p.setor === 'cs').map((p) => p.id)
+      const idsCompras = outrosSetores.filter((p) => p.setor === 'compras').map((p) => p.id)
+      const mapa = new Map<string, DadosOutroSetor>(outrosSetores.map((p) => [p.id, novoDadosOutroSetor()]))
+      try {
+        if (idsCs.length > 0) {
+          const [contatos, reclamacoes, repasses] = await Promise.all([
+            paginar<{ id: string; cliente_nome: string; fase: string; canal: string | null; status: string; observacao: string | null; usuario_id: string | null; criado_em: string }>((de, ate) =>
+              supabase
+                .from('cs_contatos')
+                .select('id, cliente_nome, fase, canal, status, observacao, usuario_id, criado_em')
+                .eq('empresa_id', empresaId)
+                .in('usuario_id', idsCs)
+                .neq('status', 'em_andamento')
+                .gte('criado_em', ini)
+                .lt('criado_em', fim)
+                .order('id')
+                .range(de, ate),
+            ),
+            paginar<{ id: string; cliente_nome: string; categoria: string; area_responsavel: string; status: string; criado_por: string | null; aberta_em: string; descricao: string | null }>((de, ate) =>
+              supabase
+                .from('cs_reclamacoes')
+                .select('id, cliente_nome, categoria, area_responsavel, status, criado_por, aberta_em, descricao')
+                .eq('empresa_id', empresaId)
+                .in('criado_por', idsCs)
+                .gte('aberta_em', ini)
+                .lt('aberta_em', fim)
+                .order('id')
+                .range(de, ate),
+            ),
+            paginar<{ id: string; cliente_nome: string; destino: string; resumo: string; resultado: string; valor: number | null; criado_por: string | null; criado_em: string }>((de, ate) =>
+              supabase
+                .from('cs_repasses')
+                .select('id, cliente_nome, destino, resumo, resultado, valor, criado_por, criado_em')
+                .eq('empresa_id', empresaId)
+                .in('criado_por', idsCs)
+                .gte('criado_em', ini)
+                .lt('criado_em', fim)
+                .order('id')
+                .range(de, ate),
+            ),
+          ])
+          for (const c of contatos) {
+            const d = c.usuario_id ? mapa.get(c.usuario_id) : undefined
+            if (!d) continue
+            const item: DetalheProdutividade = {
+              id: c.id,
+              tipo: 'outro',
+              quando: c.criado_em,
+              rotuloData: 'atendido em',
+              cliente: c.cliente_nome,
+              descricao: [FASE_LABELS[c.fase as keyof typeof FASE_LABELS] ?? c.fase, c.canal, c.observacao].filter(Boolean).join(' · '),
+              status: c.status.replace(/_/g, ' '),
+            }
+            d.cs.atendimentos.push(item)
+            if (c.status === 'sem_retorno') d.cs.semRetorno.push(item)
+            else d.cs.comRetorno.push(item)
+          }
+          for (const r of reclamacoes) {
+            const d = r.criado_por ? mapa.get(r.criado_por) : undefined
+            d?.cs.reclamacoes.push({
+              id: r.id,
+              tipo: 'outro',
+              quando: r.aberta_em,
+              rotuloData: 'aberta em',
+              cliente: r.cliente_nome,
+              descricao: [r.categoria, r.area_responsavel, r.descricao].filter(Boolean).join(' · '),
+              status: r.status.replace(/_/g, ' '),
+            })
+          }
+          for (const r of repasses) {
+            const d = r.criado_por ? mapa.get(r.criado_por) : undefined
+            if (!d) continue
+            const item: DetalheProdutividade = {
+              id: r.id,
+              tipo: 'outro',
+              quando: r.criado_em,
+              rotuloData: 'repassado em',
+              cliente: r.cliente_nome,
+              descricao: `${rotuloDestino(r.destino)}: ${r.resumo}`,
+              status: rotuloResultado(r.resultado),
+              valor: r.valor,
+            }
+            d.cs.repasses.push(item)
+            if (r.resultado === 'pedido_fechado') d.cs.repassesFechados.push(item)
+          }
+        }
+        if (idsCompras.length > 0) {
+          const logs = await paginar<{ registro_id: string; data_hora: string; colaborador: string | null; dados_antes: Record<string, unknown> | null; dados_depois: Record<string, unknown> | null }>((de, ate) =>
+            supabase
+              .from('audit_log')
+              .select('registro_id, data_hora, colaborador, dados_antes, dados_depois')
+              .eq('tabela', 'pedidos')
+              .in('colaborador', idsCompras)
+              .gte('data_hora', ini)
+              .lt('data_hora', fim)
+              .order('id')
+              .range(de, ate),
+          )
+          const horas = new Map<string, number[]>()
+          for (const l of logs) {
+            const antes = l.dados_antes?.status
+            const depois = l.dados_depois?.status
+            if (depois !== 'PEDIDO_COTADO' || antes === 'PEDIDO_COTADO') continue
+            if (l.dados_depois?.empresa_id && l.dados_depois.empresa_id !== empresaId) continue
+            const d = l.colaborador ? mapa.get(l.colaborador) : undefined
+            if (!d) continue
+            const criado = typeof l.dados_depois?.criado_em === 'string' ? (l.dados_depois.criado_em as string) : null
+            const h = criado ? (Date.parse(l.data_hora) - Date.parse(criado)) / 3_600_000 : null
+            if (h !== null && h >= 0) horas.set(l.colaborador as string, [...(horas.get(l.colaborador as string) ?? []), h])
+            d.compras.cotacoes.push({
+              id: l.registro_id,
+              tipo: 'pedido',
+              quando: l.data_hora,
+              rotuloData: 'cotado em',
+              numero: typeof l.dados_depois?.numero === 'number' ? (l.dados_depois.numero as number) : null,
+              cliente: typeof l.dados_depois?.cliente_nome === 'string' ? (l.dados_depois.cliente_nome as string) : null,
+              descricao: h !== null && h >= 0 ? `${h.toFixed(1)} h desde o orçamento` : null,
+              status: 'PEDIDO_COTADO',
+            })
+          }
+          for (const [id, lista] of Array.from(horas.entries())) {
+            const d = mapa.get(id)
+            if (d && lista.length) d.compras.horasMedias = lista.reduce((a, b) => a + b, 0) / lista.length
+          }
+        }
+        if (ativo) setDadosOutros(mapa)
+      } catch (err) {
+        console.error('Erro ao carregar CS/Compras da produtividade:', err)
+      }
+    }
+    void carregarOutros()
+    return () => {
+      ativo = false
+    }
+  }, [ehGestor, empresaAtiva, outrosSetores, limInicioMs, limFimMs, supabase])
 
   const visiveis = ehGestor ? vendedoras : vendedoras.filter((v) => v.id === profile?.id)
   const minhaLinha =
@@ -884,7 +1148,7 @@ export function ProdutividadePainel() {
           <section className="mt-6 rounded-lg border border-white/10 bg-surface p-5">
             <h2 className="font-heading text-lg font-semibold tracking-wide text-primary">Somatória da equipe</h2>
             <div className="mt-3">
-              <Somatoria m={equipe} />
+              <Somatoria m={equipe} nome="Equipe" />
             </div>
           </section>
 
@@ -894,7 +1158,7 @@ export function ProdutividadePainel() {
             </h2>
             <p className="mt-1 text-xs text-muted">Inclui tarefas e oportunidades sem responsável.</p>
             <div className="mt-3">
-              <GrupoTarefas t={tarefas.equipe} />
+              <GrupoTarefas t={tarefas.equipe} nome="Equipe" />
             </div>
           </section>
 
@@ -908,7 +1172,7 @@ export function ProdutividadePainel() {
               </p>
             )}
             <div className="mt-3">
-              <GrupoPedidos m={equipe} marcosCompletos={marcosCompletos} />
+              <GrupoPedidos m={equipe} marcosCompletos={marcosCompletos} nome="Equipe" />
             </div>
           </section>
 
@@ -957,6 +1221,26 @@ export function ProdutividadePainel() {
           ))}
         </div>
       </section>
+
+      {ehGestor && outrosSetores.length > 0 && (
+        <section className="mt-6">
+          <h2 className="font-heading text-lg font-semibold tracking-wide text-primary">CS e Compras</h2>
+          <div className="mt-3 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {outrosSetores.map((p) => (
+              <CardOutroSetor
+                key={p.id}
+                nome={p.nome}
+                setor={p.setor}
+                dados={dadosOutros.get(p.id) ?? novoDadosOutroSetor()}
+                t={tarefas.porFuncionario.get(p.id) ?? novasMetricasTarefas()}
+                perfilId={p.id}
+                whatsapp={whatsapp}
+                carregandoWhatsapp={carregandoWhatsapp}
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
       <p className="mt-8 text-xs text-muted">
         Faturado = pedidos que passaram por Pedido Efetuado no mês (mesmo que depois arquivados). Propostas, não
