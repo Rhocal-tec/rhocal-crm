@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
 import { AppHeader } from '@/components/layout/AppHeader'
 import { InteligenciaComercial } from '@/components/inteligencia/InteligenciaComercial'
+import { atuaComoComercial } from '@/lib/permissoes/comercial'
 
 // Liberada também pro Comercial (além do Gestor) — Compras não participa
 // dessa etapa de segmentação/campanha, mesmo critério já usado em
@@ -13,7 +14,7 @@ export default function InteligenciaPage() {
   const { profile, loading } = useAuth()
   const router = useRouter()
 
-  const podeAcessar = profile?.setor === 'gestor' || profile?.setor === 'comercial'
+  const podeAcessar = profile?.setor === 'gestor' || atuaComoComercial(profile?.setor)
 
   useEffect(() => {
     if (!loading && profile && !podeAcessar) {

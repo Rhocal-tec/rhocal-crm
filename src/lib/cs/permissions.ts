@@ -19,7 +19,8 @@ export function podeEditarRegrasCS(setor: SetorTipo): boolean {
 
 // Kanban de pedidos, Busca e Arquivados: o perfil CS não usa.
 export function podeUsarKanban(setor: SetorTipo): boolean {
-  return setor !== 'cs'
+  // Todos os setores usam o kanban (o CS também vende, igual ao comercial).
+  return !!setor
 }
 
 // Aba Inteligência, Recompra, Tarefas etc. seguem suas próprias regras (cs fica de fora).

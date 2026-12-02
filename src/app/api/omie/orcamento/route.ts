@@ -7,6 +7,7 @@ import {
   obterCredenciaisOmiePorEmpresaId,
   type CredenciaisOmie,
 } from '@/lib/omie/chamar-omie'
+import { atuaComoComercial } from '@/lib/permissoes/comercial'
 
 // Nunca expor OMIE_APP_KEY_*/OMIE_APP_SECRET_* no client — só lidas aqui, server-side.
 const OMIE_CLIENTES_URL = 'https://app.omie.com.br/api/v1/geral/clientes/'
@@ -275,7 +276,7 @@ export async function POST(request: Request) {
     .eq('id', user.id)
     .single()
 
-  if (!profile || (profile.setor !== 'comercial' && profile.setor !== 'gestor')) {
+  if (!profile || (!atuaComoComercial(profile.setor) && profile.setor !== 'gestor')) {
     return NextResponse.json(
       { erro: 'Seu perfil não pode gerar orçamentos no Omie.' },
       { status: 403 },

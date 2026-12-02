@@ -14,6 +14,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/contexts/AuthContext'
 import { DetalheContadorModal } from './DetalheContador'
+import { atuaComoComercial } from '@/lib/permissoes/comercial'
 import { DESTINOS_REPASSE, FASE_LABELS, RESULTADOS_REPASSE } from '@/lib/cs/constantes'
 import { useEmpresa } from '@/contexts/EmpresaContext'
 import { formatarDataSomente, formatarMoeda } from '@/lib/kanban/formatacao'
@@ -764,14 +765,14 @@ export function ProdutividadePainel() {
     ? { total: 0, decorridos: 0, restantes: 0, ajustado: false }
     : calcularDiasUteisMes(ano, mes, metaGlobalLinha?.dias_uteis_ajuste ?? null)
 
-  // Vendedoras: só perfis do setor comercial e ativos — nunca gestor, compras
+  // Vendedoras: perfis que vendem (comercial e CS) e ativos — nunca gestor, compras
   // ou desativados, mesmo que tenham criado pedido/tarefa no mês (esses
   // continuam somando no total da equipe/resultado da empresa, só não ganham
   // card, meta pessoal nem barra no comparativo). Nada fixo no código.
   const vendedoras = useMemo(
     () =>
       profiles
-        .filter((p) => p.setor === 'comercial' && p.ativo)
+        .filter((p) => atuaComoComercial(p.setor) && p.ativo)
         .map((p) => ({
           id: p.id,
           nome: p.nome,
@@ -934,7 +935,14 @@ export function ProdutividadePainel() {
   const visiveis = ehGestor ? vendedoras : vendedoras.filter((v) => v.id === profile?.id)
   const minhaLinha =
     !ehGestor && profile && visiveis.length === 0
-      ? [{ id: profile.id, nome: profile.nome, m: novasMetricas(), t: novasMetricasTarefas() }]
+      ? [
+          {
+            id: profile.id,
+            nome: profile.nome,
+            m: porFuncionario.get(profile.id) ?? novasMetricas(),
+            t: tarefas.porFuncionario.get(profile.id) ?? novasMetricasTarefas(),
+          },
+        ]
       : []
 
   const comparativo: BarraDado[] = vendedoras.map((v) => ({

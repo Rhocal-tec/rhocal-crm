@@ -5,6 +5,7 @@ import { pdf } from '@react-pdf/renderer'
 import { createClient } from '@/lib/supabase/client'
 import { OrcamentoPdfDocument, EMPRESA_PDF_PADRAO } from './OrcamentoPdfDocument'
 import type { Database, SetorTipo } from '@/types/database'
+import { atuaComoComercial } from '@/lib/permissoes/comercial'
 
 type Pedido = Database['public']['Tables']['pedidos']['Row']
 type PedidoItem = Database['public']['Tables']['pedido_itens']['Row']
@@ -25,7 +26,7 @@ export function OrcamentoPdfButton({
   const [gerando, setGerando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
 
-  const podeBaixar = setor === 'comercial' || setor === 'gestor'
+  const podeBaixar = atuaComoComercial(setor) || setor === 'gestor'
   const todosItensComPreco = itens.length > 0 && itens.every((item) => item.preco_venda !== null)
 
   useEffect(() => {

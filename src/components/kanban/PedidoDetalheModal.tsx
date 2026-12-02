@@ -17,6 +17,7 @@ import { OrcamentoPdfButton } from './OrcamentoPdfButton'
 import { TrocarClienteSection } from './TrocarClienteSection'
 import { TarefasTab } from '@/components/tarefas/TarefasTab'
 import type { Database, SetorTipo } from '@/types/database'
+import { atuaComoComercial } from '@/lib/permissoes/comercial'
 
 type Pedido = Database['public']['Tables']['pedidos']['Row']
 type PedidoItem = Database['public']['Tables']['pedido_itens']['Row']
@@ -57,10 +58,10 @@ export function PedidoDetalheModal({
   // gestor) fica em modo estritamente somente-leitura, com um subconjunto
   // mínimo de informação — sem frete, modo de faturamento, preço de venda
   // nem botões de ação. Some assim que compras move para PEDIDO_COTADO.
-  const somenteLeituraComercial = setor === 'comercial' && pedido?.status === 'EM_COTACAO'
+  const somenteLeituraComercial = atuaComoComercial(setor) && pedido?.status === 'EM_COTACAO'
   const veMargem = setor !== 'compras' && !somenteLeituraComercial
-  const podeEditarDadosCliente = (setor === 'comercial' || setor === 'gestor') && !somenteLeituraComercial
-  const podeDuplicar = (setor === 'comercial' || setor === 'gestor') && !somenteLeituraComercial
+  const podeEditarDadosCliente = (atuaComoComercial(setor) || setor === 'gestor') && !somenteLeituraComercial
+  const podeDuplicar = (atuaComoComercial(setor) || setor === 'gestor') && !somenteLeituraComercial
   // Number(...) é obrigatório aqui: o Postgres devolve `preco_venda`/`quantidade`
   // (numeric) como string (ex: "150.00"), e `soma + item.preco_venda` faria
   // concatenação de string em vez de soma quando o valor chega assim.
@@ -464,7 +465,7 @@ export function PedidoDetalheModal({
                 Cotações
               </button>
             )}
-            {(setor === 'comercial' || setor === 'gestor') && !somenteLeituraComercial && (
+            {(atuaComoComercial(setor) || setor === 'gestor') && !somenteLeituraComercial && (
               <button
                 onClick={() => setAba('tarefas')}
                 className={`border-b-2 px-1 pb-2 text-sm font-medium transition-colors ${
@@ -479,7 +480,7 @@ export function PedidoDetalheModal({
           </div>
 
           {aba === 'dados' &&
-            (setor === 'comercial' || setor === 'gestor') &&
+            (atuaComoComercial(setor) || setor === 'gestor') &&
             (pedido.status === 'PEDIDO' || pedido.status === 'EM_COTACAO') && (
               <button
                 type="button"
@@ -710,7 +711,7 @@ export function PedidoDetalheModal({
             <CotacoesTab itens={itens} pedidoNumero={pedido.numero} />
           )}
 
-          {aba === 'tarefas' && (setor === 'comercial' || setor === 'gestor') && (
+          {aba === 'tarefas' && (atuaComoComercial(setor) || setor === 'gestor') && (
             <TarefasTab pedidoId={pedido.id} empresaId={pedido.empresa_id} />
           )}
         </div>

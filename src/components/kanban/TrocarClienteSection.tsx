@@ -7,6 +7,7 @@ import { Modal } from '@/components/ui/Modal'
 import { formatarCnpjInput, formatarTelefoneInput } from '@/lib/kanban/formatacao'
 import { buscarClientesLocalPorNome, buscarClienteLocalPorCnpj } from '@/lib/clientes/buscar'
 import type { Database, SetorTipo } from '@/types/database'
+import { atuaComoComercial } from '@/lib/permissoes/comercial'
 
 type Pedido = Database['public']['Tables']['pedidos']['Row']
 
@@ -66,7 +67,7 @@ export function TrocarClienteSection({
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ultimoCnpjRef = useRef('')
 
-  const podeTrocar = setor === 'comercial' || setor === 'gestor'
+  const podeTrocar = atuaComoComercial(setor) || setor === 'gestor'
   const temOrcamentoOmie = pedido.omie_orcamento_id !== null
 
   function resetar() {

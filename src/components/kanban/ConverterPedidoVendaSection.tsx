@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import type { Database, SetorTipo } from '@/types/database'
+import { atuaComoComercial } from '@/lib/permissoes/comercial'
 
 type Pedido = Database['public']['Tables']['pedidos']['Row']
 
@@ -46,7 +47,7 @@ export function ConverterPedidoVendaSection({
   const [vinculando, setVinculando] = useState(false)
   const debounceClienteRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const podeConverter = setor === 'comercial' || setor === 'gestor'
+  const podeConverter = atuaComoComercial(setor) || setor === 'gestor'
   const elegivel =
     pedido.status === 'APROVADO_CLIENTE' &&
     pedido.omie_orcamento_id !== null &&

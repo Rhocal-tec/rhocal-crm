@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/contexts/AuthContext'
 import { MOTIVO_PERDA_OPCOES, STATUS_PERMITE_MARCAR_PERDIDO } from '@/lib/kanban/status'
 import type { Database, SetorTipo } from '@/types/database'
+import { atuaComoComercial } from '@/lib/permissoes/comercial'
 
 type Pedido = Database['public']['Tables']['pedidos']['Row']
 
@@ -25,7 +26,7 @@ export function MarcarPerdidoSection({
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
 
-  const podeMarcar = setor === 'comercial' || setor === 'gestor'
+  const podeMarcar = atuaComoComercial(setor) || setor === 'gestor'
   const statusPermite = STATUS_PERMITE_MARCAR_PERDIDO.includes(pedido.status)
 
   if (!podeMarcar || !statusPermite) return null

@@ -19,6 +19,7 @@ import { KanbanColumn } from './KanbanColumn'
 import { NovoOrcamentoModal } from './NovoOrcamentoModal'
 import { PedidoDetalheModal } from './PedidoDetalheModal'
 import type { Database, PedidoStatus, SetorTipo } from '@/types/database'
+import { atuaComoComercial } from '@/lib/permissoes/comercial'
 
 type Pedido = Database['public']['Tables']['pedidos']['Row']
 
@@ -37,7 +38,7 @@ export function KanbanBoard({ setor }: { setor: SetorTipo }) {
   // linha crua de `pedidos`).
   const [nomesPorId, setNomesPorId] = useState<Record<string, string>>({})
 
-  const podeCriarOrcamento = setor === 'comercial' || setor === 'gestor'
+  const podeCriarOrcamento = atuaComoComercial(setor) || setor === 'gestor'
   const podeArquivar = podeMoverPara(setor, 'ARQUIVADO')
   const podeMarcarEntregue = podeMoverPara(setor, 'ENTREGUE')
 

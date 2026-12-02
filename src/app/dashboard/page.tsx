@@ -10,9 +10,18 @@ export default function DashboardPage() {
   const { profile, loading } = useAuth()
   const router = useRouter()
 
-  // Perfil CS não usa o kanban de pedidos: cai direto no módulo CS.
+  // Perfil CS começa o dia no módulo CS (só na primeira entrada da sessão);
+  // depois, o menu "Kanban" abre o kanban normalmente — o CS também vende.
   useEffect(() => {
-    if (profile?.setor === 'cs') router.replace('/cs')
+    if (profile?.setor !== 'cs') return
+    let jaEntrou = false
+    try {
+      jaEntrou = sessionStorage.getItem('cs-inicio-feito') === '1'
+      sessionStorage.setItem('cs-inicio-feito', '1')
+    } catch {
+      jaEntrou = true
+    }
+    if (!jaEntrou) router.replace('/cs')
   }, [profile, router])
 
   if (loading) {
@@ -26,7 +35,7 @@ export default function DashboardPage() {
   return (
     <div className="flex min-h-screen flex-col bg-base">
       <AppHeader />
-      {profile && profile.setor !== 'cs' && <KanbanBoard setor={profile.setor} />}
+      {profile && <KanbanBoard setor={profile.setor} />}
     </div>
   )
 }

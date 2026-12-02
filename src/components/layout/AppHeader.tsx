@@ -12,6 +12,7 @@ import { podeAcessarCS, podeUsarKanban } from '@/lib/cs/permissions'
 import { podeAcessarBancoPrecos } from '@/lib/banco-precos/permissions'
 import { NewsroomBell } from '@/components/newsroom/NewsroomBell'
 import type { SetorTipo } from '@/types/database'
+import { atuaComoComercial } from '@/lib/permissoes/comercial'
 
 const SETOR_LABEL: Record<SetorTipo, string> = {
   compras: 'Compras',
@@ -50,7 +51,7 @@ const NAV_ITEMS: { href: string; label: string; check?: (setor: SetorTipo) => bo
   {
     href: '/inteligencia',
     label: 'Inteligência',
-    check: (setor) => setor === 'gestor' || setor === 'comercial',
+    check: (setor) => setor === 'gestor' || atuaComoComercial(setor),
   },
 ]
 

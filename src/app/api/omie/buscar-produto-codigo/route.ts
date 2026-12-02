@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { registrarErro } from '@/lib/omie/registrar-erro'
 import { chamarOmie, resolverCredenciaisOmieParaBusca } from '@/lib/omie/chamar-omie'
+import { atuaComoComercial } from '@/lib/permissoes/comercial'
 
 // Nunca expor OMIE_APP_KEY_*/OMIE_APP_SECRET_* no client — só lidas aqui, server-side.
 const OMIE_PRODUTOS_URL = 'https://app.omie.com.br/api/v1/geral/produtos/'
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
     .eq('id', user.id)
     .single()
 
-  if (!profile || (profile.setor !== 'comercial' && profile.setor !== 'gestor')) {
+  if (!profile || (!atuaComoComercial(profile.setor) && profile.setor !== 'gestor')) {
     return NextResponse.json(
       { erro: 'Seu perfil não pode buscar produtos no Omie.' },
       { status: 403 },

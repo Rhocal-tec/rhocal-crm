@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import type { Database, PedidoStatus, SetorTipo } from '@/types/database'
+import { atuaComoComercial } from '@/lib/permissoes/comercial'
 
 type Pedido = Database['public']['Tables']['pedidos']['Row']
 type PedidoItem = Database['public']['Tables']['pedido_itens']['Row']
@@ -90,7 +91,7 @@ export function OmieOrcamentoSection({
   )
   const [erro, setErro] = useState<string | null>(null)
 
-  const podeGerar = setor === 'comercial' || setor === 'gestor'
+  const podeGerar = atuaComoComercial(setor) || setor === 'gestor'
   // Number(...) normaliza o caso do Postgres devolver `numeric` como string
   // (ex: "150.00" em vez de 150) e também descarta preco_venda === 0 como
   // "não preenchido de verdade".
