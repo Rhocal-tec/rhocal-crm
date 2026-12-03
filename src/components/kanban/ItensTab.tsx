@@ -101,6 +101,18 @@ export function ItensTab({
   const [precoVendaPorItem, setPrecoVendaPorItem] = useState<Record<string, string>>(() =>
     Object.fromEntries(itens.map((item) => [item.id, item.preco_venda?.toString() ?? ''])),
   )
+  // Margem sobre o custo (só o gestor digita): 80 = preço de venda de custo × 1,80.
+  const [margemPorItem, setMargemPorItem] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      itens.map((item) => {
+        const custo = Number(item.custo_final)
+        const preco = Number(item.preco_venda)
+        const derivada = custo > 0 && preco > 0 ? Math.round((preco / custo - 1) * 10000) / 100 : null
+        const m = item.margem_pct ?? derivada
+        return [item.id, m !== null && m !== undefined ? String(m) : '']
+      }),
+    ),
+  )
   const [quantidadePorItem, setQuantidadePorItem] = useState<Record<string, string>>(() =>
     Object.fromEntries(itens.map((item) => [item.id, item.quantidade.toString()])),
   )
@@ -137,6 +149,7 @@ export function ItensTab({
   // não (já vê o custo real na aba Cotações). Fase 29: durante EM_COTACAO o
   // comercial fica sem acesso a nada disso também (somenteLeitura).
   const veMargem = setor !== 'compras' && !somenteLeitura
+  const podeDigitarMargem = setor === 'gestor' && !somenteLeitura
   // Fase 28.3: itens em estoque são um assunto exclusivo do comercial — compras
   // não os enxerga em lugar nenhum do sistema, nem edita a marcação.
   const podeMarcarEmEstoque = setor !== 'compras' && !somenteLeitura
@@ -288,7 +301,29 @@ export function ItensTab({
     const precoVenda = valorStr.trim() === '' ? null : Number(valorStr)
     if (precoVenda !== null && !Number.isFinite(precoVenda)) return
 
-    await persistirItem(item, { preco_venda: precoVenda })
+    // Mantém a margem gravada coerente com o preço digitado (margem sobre o custo).
+    const custo = Number(item.custo_final)
+    const margem =
+      precoVenda !== null && custo > 0 ? Math.round((precoVenda / custo - 1) * 10000) / 100 : null
+    if (margem !== null) setMargemPorItem((atual) => ({ ...atual, [item.id]: String(margem) }))
+    await persistirItem(item, margem !== null ? { preco_venda: precoVenda, margem_pct: margem } : { preco_venda: precoVenda })
+  }
+
+  function mudarMargem(item: PedidoItem, valor: string) {
+    setMargemPorItem((atual) => ({ ...atual, [item.id]: valor }))
+    const m = Number(valor)
+    const custo = Number(item.custo_final)
+    if (valor.trim() !== '' && Number.isFinite(m) && m >= 0 && custo > 0) {
+      setPrecoVendaPorItem((atual) => ({ ...atual, [item.id]: String(Math.round(custo * (1 + m / 100) * 100) / 100) }))
+    }
+  }
+
+  async function salvarMargem(item: PedidoItem, valor: string) {
+    if (valor.trim() === '') return
+    const m = Number(valor)
+    const custo = Number(item.custo_final)
+    if (!Number.isFinite(m) || m < 0 || !(custo > 0)) return
+    await persistirItem(item, { margem_pct: m, preco_venda: Math.round(custo * (1 + m / 100) * 100) / 100 })
   }
 
   async function salvarQuantidade(item: PedidoItem, valorStr: string) {
@@ -720,6 +755,23 @@ export function ItensTab({
                     {formatarMoeda(item.custo_final)}
                   </span>
                 </div>
+                {podeDigitarMargem && (
+                  <label className="flex items-center gap-2">
+                    <span className="text-xs text-muted">Margem sobre o custo:</span>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={margemPorItem[item.id] ?? ''}
+                      onChange={(e) => mudarMargem(item, e.target.value)}
+                      onBlur={(e) => salvarMargem(item, e.target.value)}
+                      disabled={!(Number(item.custo_final) > 0)}
+                      placeholder="ex: 80"
+                      className="input-field w-20 rounded-md px-2 py-1 font-mono text-sm"
+                    />
+                    <span className="text-xs text-muted">%</span>
+                  </label>
+                )}
                 <label className="flex items-center gap-2">
                   <span className="text-xs text-muted">Preço de venda:</span>
                   <MoedaInput
