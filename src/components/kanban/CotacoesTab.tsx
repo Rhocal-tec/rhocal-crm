@@ -49,9 +49,10 @@ function formVazio(): NovaCotacaoForm {
   }
 }
 
-// Preço de venda a partir do custo final e da margem SOBRE O CUSTO (80 = custo × 1,80).
+// Margem = mesma conta da cor: custo ÷ preço × 100 (60 = custo é 60% do preço → preço = custo ÷ 0,60).
+// Quanto MENOR o número, maior a margem.
 const arredondar = (n: number) => Math.round(n * 100) / 100
-const precoPelaMargem = (custo: number, margem: number) => arredondar(custo * (1 + margem / 100))
+const precoPelaMargem = (custo: number, margem: number) => arredondar(custo / (margem / 100))
 
 export function CotacoesTab({
   itens: todosItens,
@@ -379,7 +380,7 @@ export function CotacoesTab({
     const m = margemPorItem[itemId]
     if (m === undefined || m.trim() === '') return null
     const n = Number(m)
-    return Number.isFinite(n) ? n : null
+    return Number.isFinite(n) && n > 0 ? n : null
   }
 
   // Novo custo final: se o item já tem margem, o preço de venda acompanha o custo.
@@ -403,7 +404,7 @@ export function CotacoesTab({
   async function salvarMargem(item: PedidoItem, valor: string) {
     if (!podePrecificar) return
     const margem = valor.trim() === '' ? null : Number(valor)
-    if (margem !== null && (!Number.isFinite(margem) || margem < 0)) return
+    if (margem !== null && (!Number.isFinite(margem) || margem <= 0)) return
     const custo = Number(custoFinalPorItem[item.id] ?? '')
     const patch: Partial<PedidoItem> = { margem_pct: margem }
     if (margem !== null && Number.isFinite(custo) && custo > 0) patch.preco_venda = precoPelaMargem(custo, margem)
@@ -530,16 +531,16 @@ export function CotacoesTab({
               const cor = preco !== null && custoOk ? corMargemPrecoVenda(custo, preco) : null
               return (
                 <div className="mt-2 flex flex-wrap items-center gap-3">
-                  <label className="text-sm text-muted">Margem sobre o custo:</label>
+                  <label className="text-sm text-muted" title="Mesma conta da cor: custo ÷ preço × 100. Quanto menor, maior a margem.">Margem (custo ÷ preço):</label>
                   <div className="flex items-center gap-1">
                     <input
                       type="number"
                       step="any"
-                      min="0"
+                      min="1"
                       value={margemPorItem[item.id] ?? ''}
                       onChange={(e) => setMargemPorItem((atual) => ({ ...atual, [item.id]: e.target.value }))}
                       onBlur={(e) => salvarMargem(item, e.target.value)}
-                      placeholder="ex: 80"
+                      placeholder="ex: 60"
                       disabled={!custoOk}
                       className="input-field w-24 rounded-md px-2 py-1 font-mono text-sm"
                     />

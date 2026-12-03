@@ -101,13 +101,14 @@ export function ItensTab({
   const [precoVendaPorItem, setPrecoVendaPorItem] = useState<Record<string, string>>(() =>
     Object.fromEntries(itens.map((item) => [item.id, item.preco_venda?.toString() ?? ''])),
   )
-  // Margem sobre o custo (só o gestor digita): 80 = preço de venda de custo × 1,80.
+  // Margem (só o gestor digita) = mesma conta da cor: custo ÷ preço de venda × 100.
+  // Ex.: 60 = o custo é 60% do preço (preço = custo ÷ 0,60). Menor número = mais margem.
   const [margemPorItem, setMargemPorItem] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       itens.map((item) => {
         const custo = Number(item.custo_final)
         const preco = Number(item.preco_venda)
-        const derivada = custo > 0 && preco > 0 ? Math.round((preco / custo - 1) * 10000) / 100 : null
+        const derivada = custo > 0 && preco > 0 ? Math.round((custo / preco) * 10000) / 100 : null
         const m = item.margem_pct ?? derivada
         return [item.id, m !== null && m !== undefined ? String(m) : '']
       }),
@@ -301,10 +302,10 @@ export function ItensTab({
     const precoVenda = valorStr.trim() === '' ? null : Number(valorStr)
     if (precoVenda !== null && !Number.isFinite(precoVenda)) return
 
-    // Mantém a margem gravada coerente com o preço digitado (margem sobre o custo).
+    // Mantém a margem gravada coerente com o preço digitado (custo ÷ preço × 100).
     const custo = Number(item.custo_final)
     const margem =
-      precoVenda !== null && custo > 0 ? Math.round((precoVenda / custo - 1) * 10000) / 100 : null
+      precoVenda !== null && precoVenda > 0 && custo > 0 ? Math.round((custo / precoVenda) * 10000) / 100 : null
     if (margem !== null) setMargemPorItem((atual) => ({ ...atual, [item.id]: String(margem) }))
     await persistirItem(item, margem !== null ? { preco_venda: precoVenda, margem_pct: margem } : { preco_venda: precoVenda })
   }
@@ -313,8 +314,8 @@ export function ItensTab({
     setMargemPorItem((atual) => ({ ...atual, [item.id]: valor }))
     const m = Number(valor)
     const custo = Number(item.custo_final)
-    if (valor.trim() !== '' && Number.isFinite(m) && m >= 0 && custo > 0) {
-      setPrecoVendaPorItem((atual) => ({ ...atual, [item.id]: String(Math.round(custo * (1 + m / 100) * 100) / 100) }))
+    if (valor.trim() !== '' && Number.isFinite(m) && m > 0 && custo > 0) {
+      setPrecoVendaPorItem((atual) => ({ ...atual, [item.id]: String(Math.round((custo / (m / 100)) * 100) / 100) }))
     }
   }
 
@@ -322,8 +323,8 @@ export function ItensTab({
     if (valor.trim() === '') return
     const m = Number(valor)
     const custo = Number(item.custo_final)
-    if (!Number.isFinite(m) || m < 0 || !(custo > 0)) return
-    await persistirItem(item, { margem_pct: m, preco_venda: Math.round(custo * (1 + m / 100) * 100) / 100 })
+    if (!Number.isFinite(m) || m <= 0 || !(custo > 0)) return
+    await persistirItem(item, { margem_pct: m, preco_venda: Math.round((custo / (m / 100)) * 100) / 100 })
   }
 
   async function salvarQuantidade(item: PedidoItem, valorStr: string) {
@@ -757,16 +758,16 @@ export function ItensTab({
                 </div>
                 {podeDigitarMargem && (
                   <label className="flex items-center gap-2">
-                    <span className="text-xs text-muted">Margem sobre o custo:</span>
+                    <span className="text-xs text-muted" title="Mesma conta da cor: custo ÷ preço × 100. Quanto menor, maior a margem.">Margem:</span>
                     <input
                       type="number"
                       step="any"
-                      min="0"
+                      min="1"
                       value={margemPorItem[item.id] ?? ''}
                       onChange={(e) => mudarMargem(item, e.target.value)}
                       onBlur={(e) => salvarMargem(item, e.target.value)}
                       disabled={!(Number(item.custo_final) > 0)}
-                      placeholder="ex: 80"
+                      placeholder="ex: 60"
                       className="input-field w-20 rounded-md px-2 py-1 font-mono text-sm"
                     />
                     <span className="text-xs text-muted">%</span>
