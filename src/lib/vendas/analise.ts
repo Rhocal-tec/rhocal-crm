@@ -441,11 +441,13 @@ export const custoDaCompra = (i: ItemCompra) =>
 export const ehCfopCompra = (cfop: string | null) => /^[123]\.?[14]/.test((cfop ?? '').trim())
 
 // código do produto -> compras (custo real unitário), da mais antiga à mais nova.
-// Na nota de entrada o cProd é o código do FORNECEDOR: o nosso código vem do nCodProd (codigoPorId).
+// O nosso código vem do nCodProd (codigoPorId); sem ele, vale o cProd da nota.
 export function historicoCompras(itens: ItemCompra[], codigoPorId: Map<number, string>): Map<string, CompraRef[]> {
   const r = new Map<string, CompraRef[]>()
   for (const i of [...itens].sort((a, b) => ((a.data_emissao ?? '') < (b.data_emissao ?? '') ? -1 : 1))) {
-    const codigo = i.produto_omie_id ? codigoPorId.get(i.produto_omie_id) : undefined
+    // 1º o número interno do Omie (confiável entre as duas empresas); se o produto ainda não
+    // está em produtos_custo, usa o código que vem na própria nota de entrada (cProd).
+    const codigo = (i.produto_omie_id ? codigoPorId.get(i.produto_omie_id) : undefined) ?? normCodigo(i.produto_codigo) ?? undefined
     const unit = custoDaCompra(i)
     if (!codigo || !i.data_emissao || unit <= 0) continue
     const l = r.get(codigo) ?? []
