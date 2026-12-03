@@ -117,6 +117,7 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
   const [ateInput, setAteInput] = useState('')
   const [personalizado, setPersonalizado] = useState({ de: '', ate: '' })
   const [empresaFiltro, setEmpresaFiltro] = useState<string>('todas')
+  const [somenteEntrada, setSomenteEntrada] = useState(false)
   const [aba, setAba] = useState<Aba>('produtos')
 
   const [itens, setItens] = useState<ItemVenda[]>([])
@@ -277,7 +278,12 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
     [empresaFiltro],
   )
 
-  const itensCalc = useMemo(() => calcularItens(itens.filter(daEmpresa), fontes), [itens, fontes, daEmpresa])
+  // "Somente NF de entrada": a margem usa só itens cujo custo veio de uma compra; os demais
+  // (Omie, estoque, CRM, referência) ficam fora da margem e entram em "sem custo".
+  const itensCalc = useMemo(() => {
+    const calc = calcularItens(itens.filter(daEmpresa), fontes)
+    return somenteEntrada ? calc.map((i) => (i.origem === 'compra' ? i : { ...i, origem: null, custo: 0 })) : calc
+  }, [itens, fontes, daEmpresa, somenteEntrada])
   const notasEmp = useMemo(() => notas.filter(daEmpresa), [notas, daEmpresa])
 
   const itensP = useMemo(() => itensCalc.filter((i) => noPeriodo(i.data_emissao, periodo)), [itensCalc, periodo])
@@ -349,10 +355,17 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
             {p.rotulo}
           </button>
         ))}
+        <label
+          className="ml-auto flex items-center gap-1.5 text-sm text-primary"
+          title="Liga: a margem usa só o custo das NFs de entrada (produto + IPI + ST + frete + seguro + outras − desconto). Itens sem compra ficam fora da margem."
+        >
+          <input type="checkbox" checked={somenteEntrada} onChange={(e) => setSomenteEntrada(e.target.checked)} />
+          Somente NF de entrada
+        </label>
         <select
           value={empresaFiltro}
           onChange={(e) => setEmpresaFiltro(e.target.value)}
-          className="ml-auto rounded-md border border-white/15 bg-surface px-2 py-1 text-sm text-primary"
+          className="rounded-md border border-white/15 bg-surface px-2 py-1 text-sm text-primary"
         >
           <option value="todas">Todas as empresas</option>
           {empresas.map((e) => (
