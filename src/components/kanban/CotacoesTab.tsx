@@ -351,6 +351,19 @@ export function CotacoesTab({
       }
     }
 
+    // Quem não define o custo final (Compras que não é o Alex) mas já tem margem no item:
+    // o preço de venda acompanha a nova cotação vencedora.
+    const margemAtual = margemDe(itemId)
+    if (!podeDefinirCustoFinal && podePrecificar && margemAtual !== null && preco > 0) {
+      const novoPreco = precoPelaMargem(preco, margemAtual)
+      const { error: erroPreco } = await supabase.from('pedido_itens').update({ preco_venda: novoPreco }).eq('id', itemId)
+      if (!erroPreco) {
+        setPrecoVendaPorItem((atual) => ({ ...atual, [itemId]: novoPreco.toString() }))
+        const item = itens.find((i) => i.id === itemId)
+        if (item) onItemAtualizado?.({ ...item, preco_venda: novoPreco })
+      }
+    }
+
     setCotacoesPorItem((atual) => ({
       ...atual,
       [itemId]: (atual[itemId] ?? []).map((c) => ({ ...c, vencedora: c.id === cotacaoId })),
@@ -373,6 +386,14 @@ export function CotacoesTab({
 
     if (error) setErro('Não foi possível salvar o custo final.')
     else sincronizarPreco(itemId, numero)
+  }
+
+  // Base do cálculo: custo final, se definido; senão o preço da cotação vencedora.
+  function custoBaseDe(itemId: string): number {
+    const cf = Number(custoFinalPorItem[itemId] ?? '')
+    if (Number.isFinite(cf) && cf > 0) return cf
+    const venc = (cotacoesPorItem[itemId] ?? []).find((c) => c.vencedora)
+    return venc ? Number(venc.preco) : 0
   }
 
   // Margem já definida para o item (número) ou null.
@@ -405,9 +426,9 @@ export function CotacoesTab({
     if (!podePrecificar) return
     const margem = valor.trim() === '' ? null : Number(valor)
     if (margem !== null && (!Number.isFinite(margem) || margem <= 0)) return
-    const custo = Number(custoFinalPorItem[item.id] ?? '')
+    const custo = custoBaseDe(item.id)
     const patch: Partial<PedidoItem> = { margem_pct: margem }
-    if (margem !== null && Number.isFinite(custo) && custo > 0) patch.preco_venda = precoPelaMargem(custo, margem)
+    if (margem !== null && custo > 0) patch.preco_venda = precoPelaMargem(custo, margem)
 
     const { error } = await supabase.from('pedido_itens').update(patch).eq('id', item.id)
     if (error) {
@@ -519,8 +540,8 @@ export function CotacoesTab({
             </div>
 
             {podePrecificar && (() => {
-              const custo = Number(custoFinalPorItem[item.id] ?? '')
-              const custoOk = Number.isFinite(custo) && custo > 0
+              const custo = custoBaseDe(item.id)
+              const custoOk = custo > 0
               const margem = margemDe(item.id)
               const preco =
                 margem !== null && custoOk
@@ -548,7 +569,7 @@ export function CotacoesTab({
                   </div>
                   <span className="text-sm text-muted">Preço de venda:</span>
                   <span className="font-mono text-base font-semibold text-primary">
-                    {preco !== null ? formatarMoeda(preco) : custoOk ? 'informe a margem' : 'defina o custo final'}
+                    {preco !== null ? formatarMoeda(preco) : custoOk ? 'informe a margem' : 'marque a cotação vencedora'}
                   </span>
                   {cor && (
                     <span

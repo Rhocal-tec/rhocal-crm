@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { MoedaInput } from '@/components/ui/MoedaInput'
 import { formatarMoeda } from '@/lib/kanban/formatacao'
@@ -114,6 +114,9 @@ export function ItensTab({
       }),
     ),
   )
+  // Preço da cotação VENCEDORA de cada item: é a base do cálculo quando o custo final
+  // ainda não foi definido (o gestor digita a margem e vê o preço de venda).
+  const [precoVencedorPorItem, setPrecoVencedorPorItem] = useState<Record<string, number>>({})
   const [quantidadePorItem, setQuantidadePorItem] = useState<Record<string, string>>(() =>
     Object.fromEntries(itens.map((item) => [item.id, item.quantidade.toString()])),
   )
@@ -270,6 +273,24 @@ export function ItensTab({
     if (!error) onItemRemovido(item.id)
   }
 
+  const idsItens = itens.map((i) => i.id).join(',')
+  useEffect(() => {
+    if (!podeDigitarMargem || !idsItens) return
+    let ativo = true
+    void supabase
+      .from('cotacoes')
+      .select('item_id, preco')
+      .in('item_id', idsItens.split(','))
+      .eq('vencedora', true)
+      .then(({ data }) => {
+        if (!ativo || !data) return
+        setPrecoVencedorPorItem(Object.fromEntries(data.map((c) => [c.item_id, Number(c.preco)])))
+      })
+    return () => {
+      ativo = false
+    }
+  }, [supabase, podeDigitarMargem, idsItens])
+
   function precoVendaAtual(itemId: string): string {
     return precoVendaPorItem[itemId] ?? ''
   }
@@ -303,17 +324,24 @@ export function ItensTab({
     if (precoVenda !== null && !Number.isFinite(precoVenda)) return
 
     // Mantém a margem gravada coerente com o preço digitado (custo ÷ preço × 100).
-    const custo = Number(item.custo_final)
+    const custo = custoBase(item)
     const margem =
       precoVenda !== null && precoVenda > 0 && custo > 0 ? Math.round((custo / precoVenda) * 10000) / 100 : null
     if (margem !== null) setMargemPorItem((atual) => ({ ...atual, [item.id]: String(margem) }))
     await persistirItem(item, margem !== null ? { preco_venda: precoVenda, margem_pct: margem } : { preco_venda: precoVenda })
   }
 
+  // Base de custo: custo final, se já definido; senão o preço da cotação vencedora.
+  function custoBase(item: PedidoItem): number {
+    const cf = Number(item.custo_final)
+    if (cf > 0) return cf
+    return precoVencedorPorItem[item.id] ?? 0
+  }
+
   function mudarMargem(item: PedidoItem, valor: string) {
     setMargemPorItem((atual) => ({ ...atual, [item.id]: valor }))
     const m = Number(valor)
-    const custo = Number(item.custo_final)
+    const custo = custoBase(item)
     if (valor.trim() !== '' && Number.isFinite(m) && m > 0 && custo > 0) {
       setPrecoVendaPorItem((atual) => ({ ...atual, [item.id]: String(Math.round((custo / (m / 100)) * 100) / 100) }))
     }
@@ -322,7 +350,7 @@ export function ItensTab({
   async function salvarMargem(item: PedidoItem, valor: string) {
     if (valor.trim() === '') return
     const m = Number(valor)
-    const custo = Number(item.custo_final)
+    const custo = custoBase(item)
     if (!Number.isFinite(m) || m <= 0 || !(custo > 0)) return
     await persistirItem(item, { margem_pct: m, preco_venda: Math.round((custo / (m / 100)) * 100) / 100 })
   }
@@ -513,7 +541,7 @@ export function ItensTab({
         const ehRascunho = item.id === ID_RASCUNHO
         const itemSpec = spec(item.id)
         const statusCodigo = statusCodigoPorItem[item.id] ?? 'idle'
-        const corMargem = corMargemPrecoVenda(item.custo_final, Number(precoVendaAtual(item.id)))
+        const corMargem = corMargemPrecoVenda(custoBase(item) > 0 ? custoBase(item) : item.custo_final, Number(precoVendaAtual(item.id)))
 
         const detalhes = [
           `Qtd. ${item.quantidade}`,
@@ -751,9 +779,13 @@ export function ItensTab({
             {veMargem && (
               <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-white/5 pt-3 text-sm">
                 <div>
-                  <span className="text-xs text-muted">Custo final: </span>
+                  <span className="text-xs text-muted">
+                    {Number(item.custo_final) > 0 || !podeDigitarMargem || !precoVencedorPorItem[item.id] ? 'Custo final: ' : 'Cotação vencedora: '}
+                  </span>
                   <span className="font-mono text-primary">
-                    {formatarMoeda(item.custo_final)}
+                    {Number(item.custo_final) > 0 || !precoVencedorPorItem[item.id] || !podeDigitarMargem
+                      ? formatarMoeda(item.custo_final)
+                      : formatarMoeda(precoVencedorPorItem[item.id])}
                   </span>
                 </div>
                 {podeDigitarMargem && (
@@ -766,7 +798,8 @@ export function ItensTab({
                       value={margemPorItem[item.id] ?? ''}
                       onChange={(e) => mudarMargem(item, e.target.value)}
                       onBlur={(e) => salvarMargem(item, e.target.value)}
-                      disabled={!(Number(item.custo_final) > 0)}
+                      disabled={!(custoBase(item) > 0)}
+                      title={custoBase(item) > 0 ? undefined : 'Marque a cotação vencedora (ou defina o custo final) para liberar'}
                       placeholder="ex: 60"
                       className="input-field w-20 rounded-md px-2 py-1 font-mono text-sm"
                     />
