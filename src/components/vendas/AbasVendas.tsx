@@ -18,9 +18,9 @@ import {
 } from '@/lib/vendas/analise'
 
 const ORIGEM_ROTULO: Record<string, string> = {
-  nota: 'nota',
+  nota: 'custo do Omie na venda',
   ref: 'referência',
-  compra: 'última compra',
+  compra: 'NF de entrada',
   cmc: 'custo médio atual',
   crm: 'CRM',
 }
@@ -90,7 +90,7 @@ export function AbaProdutos({
   function exportar() {
     baixarCsv(
       'vendas-produtos',
-      ['Produto', 'Código', 'Quantidade', 'Faturado', '% do total', 'Preço médio', 'Preço mín.', 'Preço máx.', 'Última compra (un.)', 'Custo médio', 'Margem %', 'Clientes', 'Vendas', 'Origem do custo'],
+      ['Produto', 'Código', 'Quantidade', 'Faturado', '% do total', 'Preço médio', 'Preço mín.', 'Preço máx.', 'Última entrada (custo real un.)', 'Custo usado (un.)', 'Custo Omie na venda (un.)', 'Margem %', 'Clientes', 'Vendas', 'Origem do custo'],
       visiveis.map((l) => [
         l.descricao,
         l.codigo,
@@ -102,6 +102,7 @@ export function AbaProdutos({
         l.precoMax,
         l.codigo ? precoCompra.get(l.codigo.trim().toUpperCase()) ?? null : null,
         l.custoMedio,
+        l.custoOmie,
         l.margem,
         l.clientes,
         l.vendas,
@@ -133,8 +134,9 @@ export function AbaProdutos({
               <th className={`${th} text-right`}>Faturado</th>
               <th className={`${th} text-right`}>% total</th>
               <th className={`${th} text-right`}>Preço médio</th>
-              <th className={`${th} text-right`}>Últ. compra</th>
-              <th className={`${th} text-right`}>Custo médio</th>
+              <th className={`${th} text-right`} title="Custo real da última NF de entrada (produto + IPI + ST + frete + seguro + outras − desconto)">Últ. entrada</th>
+              <th className={`${th} text-right`} title="Custo usado na margem: NF de entrada anterior à venda">Custo usado</th>
+              <th className={`${th} text-right`} title="Custo médio do estoque no Omie na hora da venda">Custo Omie</th>
               <th className={`${th} text-right`}>Margem</th>
               <th className={`${th} text-right`}>Clientes</th>
             </tr>
@@ -164,12 +166,21 @@ export function AbaProdutos({
                   <td className={`${td} text-right font-mono`} title={origensTxt(l.origens)}>
                     {l.custoMedio !== null ? formatarMoeda(l.custoMedio) : '—'}
                   </td>
+                  <td className={`${td} text-right font-mono text-muted`}>
+                    {l.custoOmie !== null ? formatarMoeda(l.custoOmie) : '—'}
+                    {l.custoOmie !== null && l.custoMedio !== null && l.custoOmie > 0 && Math.abs(l.custoMedio - l.custoOmie) / l.custoOmie > 0.02 && (
+                      <span className={`block text-[10px] ${l.custoMedio > l.custoOmie ? 'text-amber-300' : 'text-accent-success'}`}>
+                        {l.custoMedio > l.custoOmie ? '+' : ''}
+                        {(((l.custoMedio - l.custoOmie) / l.custoOmie) * 100).toFixed(0)}% usado
+                      </span>
+                    )}
+                  </td>
                   <td className={`${td} text-right font-mono ${margemCor(l.margem)}`}>{pctTxt(l.margem)}</td>
                   <td className={`${td} text-right`}>{l.clientes}</td>
                 </tr>
                 {aberto === l.chave && (
                   <tr className="bg-white/5">
-                    <td colSpan={10} className="px-4 py-3">
+                    <td colSpan={11} className="px-4 py-3">
                       <p className="mb-1 text-xs text-muted">
                         Quem comprou{l.origens.length > 0 && ` · custo vindo de: ${origensTxt(l.origens)}`}
                       </p>
@@ -192,7 +203,7 @@ export function AbaProdutos({
             ))}
             {visiveis.length === 0 && (
               <tr>
-                <td colSpan={10} className="px-3 py-6 text-center text-muted">
+                <td colSpan={11} className="px-3 py-6 text-center text-muted">
                   Nenhuma venda no período.
                 </td>
               </tr>

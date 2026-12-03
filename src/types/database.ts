@@ -1569,6 +1569,12 @@ export interface Database {
           desconto: number
           custo_unitario: number
           custo_total: number
+          valor_ipi: number
+          valor_st: number
+          valor_frete: number
+          valor_seguro: number
+          valor_outras: number
+          custo_entrada_unitario: number
           importado_em: string
         }
         Insert: {
@@ -1594,6 +1600,12 @@ export interface Database {
           desconto?: number
           custo_unitario?: number
           custo_total?: number
+          valor_ipi?: number
+          valor_st?: number
+          valor_frete?: number
+          valor_seguro?: number
+          valor_outras?: number
+          custo_entrada_unitario?: number
           importado_em?: string
         }
         Update: {
@@ -1619,6 +1631,12 @@ export interface Database {
           desconto?: number
           custo_unitario?: number
           custo_total?: number
+          valor_ipi?: number
+          valor_st?: number
+          valor_frete?: number
+          valor_seguro?: number
+          valor_outras?: number
+          custo_entrada_unitario?: number
           importado_em?: string
         }
         Relationships: []

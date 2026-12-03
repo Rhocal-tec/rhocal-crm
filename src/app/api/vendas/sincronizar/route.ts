@@ -323,6 +323,12 @@ export async function POST(request: Request) {
         desconto: it.desconto,
         custo_unitario: it.custoUnitario,
         custo_total: it.custoTotal,
+        valor_ipi: it.valorIpi,
+        valor_st: it.valorSt,
+        valor_frete: it.valorFrete,
+        valor_seguro: it.valorSeguro,
+        valor_outras: it.valorOutras,
+        custo_entrada_unitario: it.custoEntradaUnitario,
         importado_em: new Date().toISOString(),
       }))
     })

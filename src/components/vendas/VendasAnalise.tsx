@@ -14,6 +14,7 @@ import {
   normCodigo,
   porFornecedor,
   porVendedor,
+  historicoCompras,
   ultimaCompraPorProduto,
   type ItemCompra,
   calcularPeriodo,
@@ -179,7 +180,7 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
           paginar<ItemCompra>((de, ate) =>
             supabase
               .from('vendas_notas_itens')
-              .select('id, nota_id, empresa_id, data_emissao, parte_cnpj, parte_nome, produto_omie_id, produto_codigo, descricao, quantidade, valor_unitario, valor_total, cfop')
+              .select('id, nota_id, empresa_id, data_emissao, parte_cnpj, parte_nome, produto_omie_id, produto_codigo, descricao, quantidade, valor_unitario, valor_total, cfop, custo_entrada_unitario')
               .eq('tipo', 'entrada')
               .gte('data_emissao', `${INICIO_COMPRAS}-01`)
               .order('id')
@@ -265,10 +266,11 @@ export function VendasAnalise({ versaoDados }: { versaoDados: number }) {
   )
   const anterior = useMemo(() => periodoAnterior(periodo), [periodo])
 
-  const precoCompra = useMemo(() => ultimaCompraPorProduto(compras, codigoPorId), [compras, codigoPorId])
+  const histCompras = useMemo(() => historicoCompras(compras, codigoPorId), [compras, codigoPorId])
+  const precoCompra = useMemo(() => ultimaCompraPorProduto(histCompras), [histCompras])
   const fontes: FontesCusto = useMemo(
-    () => ({ referencia, compra: precoCompra, cmc, crm: crmCusto, codigoPorId }),
-    [referencia, precoCompra, cmc, crmCusto, codigoPorId],
+    () => ({ referencia, compra: histCompras, cmc, crm: crmCusto, codigoPorId }),
+    [referencia, histCompras, cmc, crmCusto, codigoPorId],
   )
   const daEmpresa = useCallback(
     (x: { empresa_id: string | null }) => empresaFiltro === 'todas' || x.empresa_id === empresaFiltro,

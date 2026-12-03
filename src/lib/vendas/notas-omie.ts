@@ -96,6 +96,12 @@ export interface ItemLido {
   desconto: number
   custoUnitario: number
   custoTotal: number
+  valorIpi: number
+  valorSt: number
+  valorFrete: number
+  valorSeguro: number
+  valorOutras: number
+  custoEntradaUnitario: number // (produtos + IPI + ST + frete + seguro + outras − desconto) ÷ quantidade
 }
 
 export function lerNota(n: Obj, cnpjsProprios: Set<string>): NotaLida {
@@ -140,7 +146,19 @@ export function lerNota(n: Obj, cnpjsProprios: Set<string>): NotaLida {
 }
 
 export function lerItens(n: Obj): ItemLido[] {
-  return lista(n.det).map((d, i) => {
+  const dets = lista(n.det)
+  const icms = obj(obj(n.total).ICMSTot)
+  const somaProd = dets.reduce((s, d) => {
+    const p = Object.keys(obj(d.prod)).length > 0 ? obj(d.prod) : d
+    return s + num(p.vProd ?? achar(p, /^vProd$|valor_total/i))
+  }, 0)
+  const rateio = (cabecalho: number, itensSoma: number, valorItem: number) =>
+    itensSoma === 0 && cabecalho > 0 && somaProd > 0 ? (cabecalho * valorItem) / somaProd : 0
+  // soma por item (frete, seguro e outras despesas): se a nota só informa no total, rateia por valor.
+  const freteItens = dets.reduce((s, d) => s + num(achar(d, /^vFrete$/i)), 0)
+  const seguroItens = dets.reduce((s, d) => s + num(achar(d, /^vSeg$/i)), 0)
+  const outrasItens = dets.reduce((s, d) => s + num(achar(d, /^vOutro$/i)), 0)
+  return dets.map((d, i) => {
     const prod = Object.keys(obj(d.prod)).length > 0 ? obj(d.prod) : d
     const idProduto = num(achar(d.nfProdInt, /nCodProd|codigo_produto$/i) ?? achar(d, /^nCodProd$/i))
     const quantidade = num(prod.qCom ?? achar(prod, /^q(Com|Trib)$|quantidade/i))
@@ -151,6 +169,13 @@ export function lerItens(n: Obj): ItemLido[] {
     // estoque fica negativo). O custo do item é sempre unitário × quantidade.
     const custoUnitario = Math.abs(num(prod.nCMCUnitario))
     const custoTotal = custoUnitario * quantidade
+    const desconto = num(prod.vDesc ?? achar(prod, /^vDesc$/i))
+    const ipi = num(achar(d, /^vIPI$/i))
+    const st = num(achar(d, /^vICMSST$/i))
+    const frete = num(achar(d, /^vFrete$/i)) || rateio(num(icms.vFrete), freteItens, valorTotal)
+    const seguro = num(achar(d, /^vSeg$/i)) || rateio(num(icms.vSeg), seguroItens, valorTotal)
+    const outras = num(achar(d, /^vOutro$/i)) || rateio(num(icms.vOutro), outrasItens, valorTotal)
+    const custoEntrada = quantidade > 0 ? (valorTotal + ipi + st + frete + seguro + outras - desconto) / quantidade : 0
     return {
       seq: i + 1,
       produtoOmieId: idProduto > 0 ? idProduto : null,
@@ -162,9 +187,15 @@ export function lerItens(n: Obj): ItemLido[] {
       quantidade,
       valorUnitario: unit || (quantidade > 0 ? valorTotal / quantidade : 0),
       valorTotal,
-      desconto: num(prod.vDesc ?? achar(prod, /^vDesc$/i)),
+      desconto,
       custoUnitario,
       custoTotal: Math.round(custoTotal * 100) / 100,
+      valorIpi: Math.round(ipi * 100) / 100,
+      valorSt: Math.round(st * 100) / 100,
+      valorFrete: Math.round(frete * 100) / 100,
+      valorSeguro: Math.round(seguro * 100) / 100,
+      valorOutras: Math.round(outras * 100) / 100,
+      custoEntradaUnitario: Math.round(custoEntrada * 10000) / 10000,
     }
   })
 }
