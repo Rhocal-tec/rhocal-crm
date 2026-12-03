@@ -708,7 +708,7 @@ export function PedidoDetalheModal({
           )}
 
           {aba === 'cotacoes' && vePainelCompras && (
-            <CotacoesTab itens={itens} pedidoNumero={pedido.numero} />
+            <CotacoesTab itens={itens} pedidoNumero={pedido.numero} onItemAtualizado={handleItemAtualizado} />
           )}
 
           {aba === 'tarefas' && (atuaComoComercial(setor) || setor === 'gestor') && (

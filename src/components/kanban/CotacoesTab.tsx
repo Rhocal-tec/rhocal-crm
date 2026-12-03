@@ -7,6 +7,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { MoedaInput } from '@/components/ui/MoedaInput'
 import { formatarDataSomente, formatarMoeda } from '@/lib/kanban/formatacao'
 import { cotacaoVencida } from '@/lib/kanban/cotacao-vencida'
+import { corMargemPrecoVenda } from '@/lib/kanban/margem-cor'
 import { HistoricoPrecosItem } from '@/components/banco-precos/HistoricoPrecosItem'
 import type { Database } from '@/types/database'
 
@@ -48,16 +49,24 @@ function formVazio(): NovaCotacaoForm {
   }
 }
 
+// Preço de venda a partir do custo final e da margem SOBRE O CUSTO (80 = custo × 1,80).
+const arredondar = (n: number) => Math.round(n * 100) / 100
+const precoPelaMargem = (custo: number, margem: number) => arredondar(custo * (1 + margem / 100))
+
 export function CotacoesTab({
   itens: todosItens,
   pedidoNumero,
+  onItemAtualizado,
 }: {
   itens: PedidoItem[]
   pedidoNumero: number
+  onItemAtualizado?: (item: PedidoItem) => void
 }) {
   const { user, profile } = useAuth()
   // Regra de Compras: somente o Alex define o custo final do item.
   const podeDefinirCustoFinal = (profile?.nome ?? '').trim().toLowerCase().startsWith('alex')
+  // Compras e gestor definem a margem; o sistema calcula o preço de venda que o comercial vê.
+  const podePrecificar = profile?.setor === 'compras' || profile?.setor === 'gestor'
   const [supabase] = useState(() => createClient())
   // Itens já em estoque (fase 26) não precisam de cotação — ficam 100% fora
   // desta aba, sem exceção. Memoizado para não recriar a referência do array
@@ -69,6 +78,8 @@ export function CotacoesTab({
   const [cotacoesPorItem, setCotacoesPorItem] = useState<Record<string, Cotacao[]>>({})
   const [historicoPorCa, setHistoricoPorCa] = useState<Record<string, HistoricoCA[]>>({})
   const [custoFinalPorItem, setCustoFinalPorItem] = useState<Record<string, string>>({})
+  const [margemPorItem, setMargemPorItem] = useState<Record<string, string>>({})
+  const [precoVendaPorItem, setPrecoVendaPorItem] = useState<Record<string, string>>({})
   // Preço de cada cotação já cadastrada, editável a qualquer momento (fase
   // 22.2) — mesmo padrão de moeda usado no custo final, mantido em um estado
   // à parte por cotação (chave = id da cotação, não do item).
@@ -96,6 +107,12 @@ export function CotacoesTab({
       const itemIds = itens.map((item) => item.id)
       setCustoFinalPorItem(
         Object.fromEntries(itens.map((item) => [item.id, item.custo_final?.toString() ?? ''])),
+      )
+      setMargemPorItem(
+        Object.fromEntries(itens.map((item) => [item.id, item.margem_pct !== null && item.margem_pct !== undefined ? String(item.margem_pct) : ''])),
+      )
+      setPrecoVendaPorItem(
+        Object.fromEntries(itens.map((item) => [item.id, item.preco_venda?.toString() ?? ''])),
       )
 
       if (itemIds.length === 0) {
@@ -325,7 +342,7 @@ export function CotacoesTab({
     if (podeDefinirCustoFinal) {
       const { error: erroCusto } = await supabase
         .from('pedido_itens')
-        .update({ custo_final: preco })
+        .update(patchCusto(itemId, preco))
         .eq('id', itemId)
       if (erroCusto) {
         setErro('Cotação marcada como vencedora, mas houve erro ao atualizar o custo final.')
@@ -338,6 +355,7 @@ export function CotacoesTab({
     }))
     if (podeDefinirCustoFinal) {
       setCustoFinalPorItem((atual) => ({ ...atual, [itemId]: preco.toString() }))
+      sincronizarPreco(itemId, preco)
     }
   }
 
@@ -348,10 +366,56 @@ export function CotacoesTab({
 
     const { error } = await supabase
       .from('pedido_itens')
-      .update({ custo_final: numero })
+      .update(patchCusto(itemId, numero))
       .eq('id', itemId)
 
     if (error) setErro('Não foi possível salvar o custo final.')
+    else sincronizarPreco(itemId, numero)
+  }
+
+  // Margem já definida para o item (número) ou null.
+  function margemDe(itemId: string): number | null {
+    const m = margemPorItem[itemId]
+    if (m === undefined || m.trim() === '') return null
+    const n = Number(m)
+    return Number.isFinite(n) ? n : null
+  }
+
+  // Novo custo final: se o item já tem margem, o preço de venda acompanha o custo.
+  function patchCusto(itemId: string, custo: number | null): Partial<PedidoItem> {
+    const margem = margemDe(itemId)
+    if (margem !== null && custo !== null && custo > 0) {
+      return { custo_final: custo, preco_venda: precoPelaMargem(custo, margem) }
+    }
+    return { custo_final: custo }
+  }
+
+  function sincronizarPreco(itemId: string, custo: number | null) {
+    const margem = margemDe(itemId)
+    if (margem === null || custo === null || custo <= 0) return
+    const preco = precoPelaMargem(custo, margem)
+    setPrecoVendaPorItem((atual) => ({ ...atual, [itemId]: preco.toString() }))
+    const item = itens.find((i) => i.id === itemId)
+    if (item) onItemAtualizado?.({ ...item, custo_final: custo, preco_venda: preco })
+  }
+
+  async function salvarMargem(item: PedidoItem, valor: string) {
+    if (!podePrecificar) return
+    const margem = valor.trim() === '' ? null : Number(valor)
+    if (margem !== null && (!Number.isFinite(margem) || margem < 0)) return
+    const custo = Number(custoFinalPorItem[item.id] ?? '')
+    const patch: Partial<PedidoItem> = { margem_pct: margem }
+    if (margem !== null && Number.isFinite(custo) && custo > 0) patch.preco_venda = precoPelaMargem(custo, margem)
+
+    const { error } = await supabase.from('pedido_itens').update(patch).eq('id', item.id)
+    if (error) {
+      setErro('Não foi possível salvar a margem e o preço de venda.')
+      return
+    }
+    if (patch.preco_venda !== undefined) {
+      setPrecoVendaPorItem((atual) => ({ ...atual, [item.id]: String(patch.preco_venda) }))
+    }
+    onItemAtualizado?.({ ...item, ...patch })
   }
 
   if (carregando) {
@@ -451,6 +515,50 @@ export function CotacoesTab({
                 </span>
               )}
             </div>
+
+            {podePrecificar && (() => {
+              const custo = Number(custoFinalPorItem[item.id] ?? '')
+              const custoOk = Number.isFinite(custo) && custo > 0
+              const margem = margemDe(item.id)
+              const preco =
+                margem !== null && custoOk
+                  ? precoPelaMargem(custo, margem)
+                  : precoVendaPorItem[item.id]
+                    ? Number(precoVendaPorItem[item.id])
+                    : null
+              const cor = preco !== null && custoOk ? corMargemPrecoVenda(custo, preco) : null
+              return (
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <label className="text-sm text-muted">Margem sobre o custo:</label>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={margemPorItem[item.id] ?? ''}
+                      onChange={(e) => setMargemPorItem((atual) => ({ ...atual, [item.id]: e.target.value }))}
+                      onBlur={(e) => salvarMargem(item, e.target.value)}
+                      placeholder="ex: 80"
+                      disabled={!custoOk}
+                      className="input-field w-24 rounded-md px-2 py-1 font-mono text-sm"
+                    />
+                    <span className="text-sm text-muted">%</span>
+                  </div>
+                  <span className="text-sm text-muted">Preço de venda:</span>
+                  <span className="font-mono text-base font-semibold text-primary">
+                    {preco !== null ? formatarMoeda(preco) : custoOk ? 'informe a margem' : 'defina o custo final'}
+                  </span>
+                  {cor && (
+                    <span
+                      aria-hidden="true"
+                      title="Indicador de margem"
+                      className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/40"
+                      style={{ backgroundColor: cor }}
+                    />
+                  )}
+                </div>
+              )
+            })()}
 
             <HistoricoPrecosItem
               ca={item.ca}
