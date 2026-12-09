@@ -149,7 +149,7 @@ export function ItensTab({
   // viria com o texto digitado antigo em e.target.value).
   const selecaoProdutoRef = useRef<Record<string, boolean>>({})
 
-  // Comercial e gestor veem custo final e editam o preço de venda; compras
+  // Só o gestor vê o custo final; o comercial vê e edita apenas o preço de venda; compras
   // não (já vê o custo real na aba Cotações). Fase 29: durante EM_COTACAO o
   // comercial fica sem acesso a nada disso também (somenteLeitura).
   const veMargem = setor !== 'compras' && !somenteLeitura
@@ -778,6 +778,7 @@ export function ItensTab({
 
             {veMargem && (
               <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-white/5 pt-3 text-sm">
+                {podeDigitarMargem && (
                 <div>
                   <span className="text-xs text-muted">
                     {Number(item.custo_final) > 0 || !podeDigitarMargem || !precoVencedorPorItem[item.id] ? 'Custo final: ' : 'Cotação vencedora: '}
@@ -788,6 +789,7 @@ export function ItensTab({
                       : formatarMoeda(precoVencedorPorItem[item.id])}
                   </span>
                 </div>
+                )}
                 {podeDigitarMargem && (
                   <label className="flex items-center gap-2">
                     <span className="text-xs text-muted" title="Mesma conta da cor: custo ÷ preço × 100. Quanto menor, maior a margem.">Margem:</span>
