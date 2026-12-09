@@ -48,23 +48,39 @@ export function PosVendaRecentes({ dados }: { dados: DadosCS }) {
       const corte = new Date(Date.now() - JANELA_DIAS * MS_DIA)
       const busca45 = new Date(Date.now() - 45 * MS_DIA).toISOString()
 
-      const { data: pedidos, error: e1 } = await supabase
-        .from('pedidos')
-        .select(
-          'cliente_nome, cliente_cnpj, cliente_omie_id, cliente_telefone, cliente_contato, entregue_em, data_entrega_real, ultima_movimentacao',
-        )
-        .eq('empresa_id', emp.id)
-        .eq('status', 'ENTREGUE')
-        .gte('ultima_movimentacao', busca45)
-        .range(0, 4999)
+      type PedidoLinha = {
+        cliente_nome: string
+        cliente_cnpj: string | null
+        cliente_omie_id: number | null
+        cliente_telefone: string | null
+        cliente_contato: string | null
+        entregue_em: string | null
+        data_entrega_real: string | null
+        ultima_movimentacao: string | null
+      }
+      type CadastroLinha = {
+        razao_social: string | null
+        nome_fantasia: string | null
+        cnpj: string | null
+        email: string | null
+        telefone: string | null
+        contato: string | null
+        cidade: string | null
+        estado: string | null
+        omie_cliente_id: number | null
+      }
+      // Funções do banco (security definer): o CS enxerga a lista de pós-venda inteira,
+      // mesmo com o isolamento de pedidos/clientes por vendedor.
+      const { data: pedidosJson, error: e1 } = await supabase.rpc('cs_posvenda_pedidos', {
+        p_empresa: emp.id,
+        p_desde: busca45,
+      })
       if (e1) throw e1
+      const pedidos = (pedidosJson ?? []) as unknown as PedidoLinha[]
 
-      const { data: cadastro, error: e2 } = await supabase
-        .from('clientes')
-        .select('razao_social, nome_fantasia, cnpj, email, telefone, contato, cidade, estado, omie_cliente_id')
-        .eq('empresa_id', emp.id)
-        .range(0, 4999)
+      const { data: cadastroJson, error: e2 } = await supabase.rpc('cs_posvenda_clientes', { p_empresa: emp.id })
       if (e2) throw e2
+      const cadastro = (cadastroJson ?? []) as unknown as CadastroLinha[]
 
       const porCnpj = new Map<string, (typeof cadastro)[number]>()
       const porOmie = new Map<number, (typeof cadastro)[number]>()
