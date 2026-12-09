@@ -1982,6 +1982,14 @@ export interface Database {
       }
     }
     Functions: {
+      cs_dados_pedidos: {
+        Args: { p_empresa: string }
+        Returns: Json
+      }
+      cs_dados_clientes: {
+        Args: Record<string, never>
+        Returns: Json
+      }
       cs_posvenda_pedidos: {
         Args: { p_empresa: string; p_desde: string }
         Returns: Json

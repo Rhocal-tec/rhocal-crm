@@ -84,16 +84,13 @@ export function useDadosCS(empresaId: string | null) {
     async function carregar() {
       setErro(null)
       try {
-        const pedidos = await paginar<PedidoBruto>((de, ate) =>
-          supabase
-            .from('pedidos')
-            .select(
-              'id, numero, cliente_nome, cliente_cnpj, cliente_omie_id, cliente_telefone, cliente_contato, status, criado_em, criado_por, valor_frete',
-            )
-            .eq('empresa_id', empresaId!)
-            .order('id')
-            .range(de, ate),
-        )
+        // Funções do banco (security definer): o CS enxerga todos os pedidos/clientes,
+        // mesmo com o isolamento por vendedor.
+        const { data: pedidosJson, error: erroPedidos } = await supabase.rpc('cs_dados_pedidos', {
+          p_empresa: empresaId!,
+        })
+        if (erroPedidos) throw erroPedidos
+        const pedidos = (pedidosJson ?? []) as unknown as PedidoBruto[]
         const idsPedidos = pedidos.map((p) => p.id)
 
         const itens: ItemBruto[] = []
@@ -109,15 +106,10 @@ export function useDadosCS(empresaId: string | null) {
 
         const [marcosResp, clientesCadastro, profilesResp, configResp] = await Promise.all([
           supabase.rpc('fn_pedidos_marcos', { p_empresa_id: empresaId! }).range(0, 4999),
-          paginar<ClienteCadastroBruto>((de, ate) =>
-            supabase
-              .from('clientes')
-              .select(
-                'id, razao_social, nome_fantasia, cnpj, email, telefone, contato, cidade, estado, cep, observacoes, omie_cliente_id',
-              )
-              .order('id')
-              .range(de, ate),
-          ),
+          supabase.rpc('cs_dados_clientes').then((r) => {
+            if (r.error) throw r.error
+            return (r.data ?? []) as unknown as ClienteCadastroBruto[]
+          }),
           supabase.from('profiles').select('id, nome'),
           supabase.from('cs_config').select('chave, valor'),
         ])
