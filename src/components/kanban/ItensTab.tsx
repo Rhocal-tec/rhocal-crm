@@ -149,10 +149,10 @@ export function ItensTab({
   // viria com o texto digitado antigo em e.target.value).
   const selecaoProdutoRef = useRef<Record<string, boolean>>({})
 
-  // Só o gestor vê o custo final; o comercial vê e edita apenas o preço de venda; compras
-  // não (já vê o custo real na aba Cotações). Fase 29: durante EM_COTACAO o
+  // Custo final: só compras e gestor. O comercial vê e edita apenas o preço de venda. Fase 29: durante EM_COTACAO o
   // comercial fica sem acesso a nada disso também (somenteLeitura).
-  const veMargem = setor !== 'compras' && !somenteLeitura
+  const veMargem = !somenteLeitura
+  const veCustoFinal = (setor === 'compras' || setor === 'gestor') && !somenteLeitura
   const podeDigitarMargem = setor === 'gestor' && !somenteLeitura
   // Fase 28.3: itens em estoque são um assunto exclusivo do comercial — compras
   // não os enxerga em lugar nenhum do sistema, nem edita a marcação.
@@ -778,7 +778,7 @@ export function ItensTab({
 
             {veMargem && (
               <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-white/5 pt-3 text-sm">
-                {podeDigitarMargem && (
+                {veCustoFinal && (
                 <div>
                   <span className="text-xs text-muted">
                     {Number(item.custo_final) > 0 || !podeDigitarMargem || !precoVencedorPorItem[item.id] ? 'Custo final: ' : 'Cotação vencedora: '}
@@ -808,6 +808,7 @@ export function ItensTab({
                     <span className="text-xs text-muted">%</span>
                   </label>
                 )}
+                {setor !== 'compras' && (
                 <label className="flex items-center gap-2">
                   <span className="text-xs text-muted">Preço de venda:</span>
                   <MoedaInput
@@ -828,6 +829,7 @@ export function ItensTab({
                     />
                   )}
                 </label>
+                )}
               </div>
             )}
 
