@@ -52,7 +52,10 @@ function formVazio(): NovaCotacaoForm {
 // Margem = mesma conta da cor: custo ÷ preço × 100 (60 = custo é 60% do preço → preço = custo ÷ 0,60).
 // Quanto MENOR o número, maior a margem.
 const arredondar = (n: number) => Math.round(n * 100) / 100
-const precoPelaMargem = (custo: number, margem: number) => arredondar(custo / (margem / 100))
+// Arredonda o preço PARA CIMA (centavo): arredondar normal pode deixar a margem real
+// um pouco acima da digitada e mudar a cor (ex.: 70% virar 70,03% = vermelho).
+const precoPelaMargem = (custo: number, margem: number) =>
+  Math.ceil((custo / (margem / 100)) * 100 - 1e-9) / 100
 
 export function CotacoesTab({
   itens: todosItens,

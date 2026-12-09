@@ -352,7 +352,7 @@ export function ItensTab({
     const m = Number(valor)
     const custo = custoBase(item)
     if (!Number.isFinite(m) || m <= 0 || !(custo > 0)) return
-    await persistirItem(item, { margem_pct: m, preco_venda: Math.round((custo / (m / 100)) * 100) / 100 })
+    await persistirItem(item, { margem_pct: m, preco_venda: Math.ceil((custo / (m / 100)) * 100 - 1e-9) / 100 })
   }
 
   async function salvarQuantidade(item: PedidoItem, valorStr: string) {
