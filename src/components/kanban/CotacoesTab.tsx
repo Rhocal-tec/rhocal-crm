@@ -67,9 +67,8 @@ export function CotacoesTab({
   onItemAtualizado?: (item: PedidoItem) => void
 }) {
   const { user, profile } = useAuth()
-  // Regra de Compras: o Alex e o gestor definem o custo final do item.
-  const podeDefinirCustoFinal =
-    (profile?.nome ?? '').trim().toLowerCase().startsWith('alex') || profile?.setor === 'gestor'
+  // Compras e gestor definem o custo final do item.
+  const podeDefinirCustoFinal = profile?.setor === 'compras' || profile?.setor === 'gestor'
   // Compras e gestor definem a margem; o sistema calcula o preço de venda que o comercial vê.
   const podePrecificar = profile?.setor === 'compras' || profile?.setor === 'gestor'
   const [supabase] = useState(() => createClient())
@@ -537,7 +536,7 @@ export function CotacoesTab({
                 <span className="font-mono text-sm text-primary">
                   {custoFinalPorItem[item.id]
                     ? formatarMoeda(Number(custoFinalPorItem[item.id]))
-                    : 'Aguardando definição do Alex ou do gestor'}
+                    : 'Aguardando definição de Compras ou do gestor'}
                 </span>
               )}
             </div>

@@ -153,7 +153,7 @@ export function ItensTab({
   // comercial fica sem acesso a nada disso também (somenteLeitura).
   const veMargem = !somenteLeitura
   const veCustoFinal = (setor === 'compras' || setor === 'gestor') && !somenteLeitura
-  const podeDigitarMargem = setor === 'gestor' && !somenteLeitura
+  const podeDigitarMargem = (setor === 'gestor' || setor === 'compras') && !somenteLeitura
   // Fase 28.3: itens em estoque são um assunto exclusivo do comercial — compras
   // não os enxerga em lugar nenhum do sistema, nem edita a marcação.
   const podeMarcarEmEstoque = setor !== 'compras' && !somenteLeitura
@@ -808,7 +808,6 @@ export function ItensTab({
                     <span className="text-xs text-muted">%</span>
                   </label>
                 )}
-                {setor !== 'compras' && (
                 <label className="flex items-center gap-2">
                   <span className="text-xs text-muted">Preço de venda:</span>
                   <MoedaInput
@@ -829,7 +828,6 @@ export function ItensTab({
                     />
                   )}
                 </label>
-                )}
               </div>
             )}
 
