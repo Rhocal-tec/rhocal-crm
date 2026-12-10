@@ -190,7 +190,10 @@ export async function GET(req: NextRequest) {
     // Criado aqui dentro para que variável de ambiente faltando caia no catch.
     const supabase = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!
+      process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      // O Next cacheia o fetch do supabase-js (GET de tt_metas) e a TV ficava
+      // com metas antigas: meta nova só aparecia depois de o cache expirar.
+      { global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) } }
     );
 
     const agora = new Date();
