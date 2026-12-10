@@ -5,6 +5,14 @@ const SITE = 'https://www.rhocal.com.br/colaborador'
 const COOKIE = 'rhocal_via_site'
 
 export async function middleware(request: NextRequest) {
+  // ---- PAINEL DA TV ----
+  // /tv roda numa TV sem login nem cookie do site. A página em si não expõe
+  // nada: os dados vêm de /api/tv/placar, que exige o TV_TOKEN.
+  const caminho = request.nextUrl.pathname
+  if (caminho === '/tv' || caminho === '/tv/') {
+    return NextResponse.next()
+  }
+
   // ---- ACESSO VIA SITE ----
   // /api fica fora do bloqueio (cron-job.org, Mobcall, webhooks). Continua
   // passando pelo updateSession abaixo para renovar a sessão do Supabase.
