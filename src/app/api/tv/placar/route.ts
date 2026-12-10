@@ -23,6 +23,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { contarDiasUteis } from "@/lib/produtividade/dias-uteis";
 
 export const dynamic = "force-dynamic";
 
@@ -67,6 +68,8 @@ interface Indicador {
   percentual: number | null;
   falta: number | null;
   ritmo: string | null;
+  esperado_agora: number | null;
+  percentual_ritmo: number | null;
 }
 
 // A ordem das chaves aqui é a ordem dos indicadores no card.
@@ -74,7 +77,7 @@ const ROTULOS: Record<Chave, string> = {
   orcamentos: "Orçamentos",
   pedidos: "Pedidos",
   conversao: "Conversão",
-  pesquisas_cs: "Pesquisas CS",
+  pesquisas_cs: "Pesquisas",
   cotacoes_prazo: "Cotações no prazo",
 };
 const ORDEM = Object.keys(ROTULOS) as Chave[];
@@ -144,6 +147,29 @@ function calcularRitmo(periodo: Periodo, falta: number | null, minutos: number):
   return `1 a cada ${intervalo} min`;
 }
 
+// Quanto da meta do dia já deveria estar cumprido neste horário (expediente linear).
+function calcularEsperado(
+  periodo: Periodo,
+  meta: number,
+  realizado: number | null,
+  minutos: number,
+  diaUtil: boolean
+): { esperado_agora: number | null; percentual_ritmo: number | null } {
+  if (periodo !== "dia" || !diaUtil) return { esperado_agora: null, percentual_ritmo: null };
+  const fracao = Math.min(
+    1,
+    Math.max(0, (minutos - INICIO_EXPEDIENTE_MIN) / (FIM_EXPEDIENTE_MIN - INICIO_EXPEDIENTE_MIN))
+  );
+  const esperado = umaCasa(meta * fracao);
+  return {
+    esperado_agora: esperado,
+    percentual_ritmo:
+      realizado === null || esperado === 0
+        ? null
+        : Math.min(100, Math.round((realizado / esperado) * 100)),
+  };
+}
+
 // Média arredondada ignorando os nulos; null se não sobrar nada.
 function media(valores: (number | null)[]): number | null {
   const validos = valores.filter((v): v is number => v !== null);
@@ -169,6 +195,9 @@ export async function GET(req: NextRequest) {
 
     const agora = new Date();
     const { data, ano, mes, minutos } = agoraEmSaoPaulo(agora);
+    // Dia útil = contagem acumulada até hoje cresce em relação à de ontem.
+    const diaHoje = Number(data.slice(8, 10));
+    const diaUtil = contarDiasUteis(ano, mes, diaHoje) > contarDiasUteis(ano, mes, diaHoje - 1);
 
     const [placar, cotacoes, metas] = await Promise.all([
       supabase.rpc("fn_tt_placar_dia", { p_empresa_id: empresaId, p_data: data }),
@@ -218,7 +247,8 @@ export async function GET(req: NextRequest) {
               percentual:
                 realizado === null ? null : Math.min(100, Math.round((realizado / meta) * 100)),
               falta,
-              ritmo: calcularRitmo(m.periodo, falta, minutos),
+              ritmo: diaUtil ? calcularRitmo(m.periodo, falta, minutos) : null,
+              ...calcularEsperado(m.periodo, meta, realizado, minutos, diaUtil),
             },
           ];
         });
@@ -235,19 +265,18 @@ export async function GET(req: NextRequest) {
       ];
     });
 
+    const percentuaisDe = (periodo: Periodo) =>
+      pessoas.flatMap((p) =>
+        p.indicadores.filter((i) => i.periodo === periodo).map((i) => i.percentual)
+      );
     const equipe = {
-      percentual_dia:
-        media(
-          pessoas
-            .filter((p) => p.indicadores.some((i) => i.periodo === "dia"))
-            .map((p) => p.percentual_geral)
-        ) ?? 0,
-      percentual_mes:
-        media(
-          pessoas.flatMap((p) =>
-            p.indicadores.filter((i) => i.periodo === "mes").map((i) => i.percentual)
-          )
-        ) ?? 0,
+      percentual_dia: media(percentuaisDe("dia")) ?? 0,
+      percentual_mes: media(percentuaisDe("mes")) ?? 0,
+      percentual_dia_ritmo: media(
+        pessoas.flatMap((p) =>
+          p.indicadores.filter((i) => i.periodo === "dia").map((i) => i.percentual_ritmo)
+        )
+      ),
     };
 
     return NextResponse.json(
