@@ -31,8 +31,19 @@ const FUSO = "America/Sao_Paulo";
 const INICIO_EXPEDIENTE_MIN = 8 * 60;
 const FIM_EXPEDIENTE_MIN = 18 * 60;
 
-type Periodo = "dia" | "mes";
-type Chave = "orcamentos" | "pedidos" | "conversao" | "pesquisas_cs" | "cotacoes_prazo";
+type Periodo = "dia" | "semana" | "mes";
+type Unidade = "quantidade" | "percentual" | "moeda";
+type Chave =
+  | "orcamentos"
+  | "pedidos"
+  | "conversao"
+  | "pesquisas_cs"
+  | "cotacoes_prazo"
+  | "oportunidades"
+  | "atendimentos_cs"
+  | "ligacoes"
+  | "outras_tarefas"
+  | "faturamento";
 
 interface LinhaPlacar {
   funcionario_id: string;
@@ -41,6 +52,18 @@ interface LinhaPlacar {
   orcamentos_dia: number;
   pedidos_dia: number;
   pesquisas_dia: number;
+  atendimentos_dia: number;
+  oportunidades_dia: number;
+  ligacoes_dia: number;
+  ligacoes_semana: number;
+  outras_tarefas_dia: number;
+  outras_tarefas_semana: number;
+  orcamentos_semana: number;
+  pedidos_semana: number;
+  pesquisas_semana: number;
+  atendimentos_semana: number;
+  oportunidades_semana: number;
+  oportunidades_mes: number;
   orcamentos_mes: number;
   pedidos_mes: number;
   convertidos_mes: number;
@@ -53,18 +76,22 @@ interface LinhaCotacoes {
 }
 
 interface Meta {
-  funcionario_id: string;
+  funcionario_id: string | null; // null = meta da equipe
   indicador: Chave;
   periodo: Periodo;
   valor_meta: number;
+  valor_base: number | null;
+  unidade: Unidade | null;
 }
 
 interface Indicador {
   chave: Chave;
   rotulo: string;
   periodo: Periodo;
+  unidade: Unidade | null;
   realizado: number | null;
   meta: number;
+  base: number | null;
   percentual: number | null;
   falta: number | null;
   ritmo: string | null;
@@ -79,6 +106,11 @@ const ROTULOS: Record<Chave, string> = {
   conversao: "Conversão",
   pesquisas_cs: "Pesquisas",
   cotacoes_prazo: "Cotações no prazo",
+  oportunidades: "Oportunidades",
+  atendimentos_cs: "Atendimentos",
+  ligacoes: "Ligações",
+  outras_tarefas: "Outras tarefas",
+  faturamento: "Faturamento",
 };
 const ORDEM = Object.keys(ROTULOS) as Chave[];
 
@@ -114,20 +146,48 @@ function realizadoDe(
   cotacoes: LinhaCotacoes | undefined
 ): number | null | undefined {
   const dia = periodo === "dia";
+  const semana = periodo === "semana";
+  const mes = periodo === "mes";
   switch (chave) {
     case "orcamentos":
-      return Number(dia ? linha.orcamentos_dia : linha.orcamentos_mes);
+      return Number(dia ? linha.orcamentos_dia : semana ? linha.orcamentos_semana : linha.orcamentos_mes);
     case "pedidos":
-      return Number(dia ? linha.pedidos_dia : linha.pedidos_mes);
+      return Number(dia ? linha.pedidos_dia : semana ? linha.pedidos_semana : linha.pedidos_mes);
     case "pesquisas_cs":
-      return dia ? Number(linha.pesquisas_dia) : undefined;
+      return dia
+        ? Number(linha.pesquisas_dia)
+        : semana
+          ? Number(linha.pesquisas_semana)
+          : undefined;
+    case "oportunidades":
+      return Number(
+        dia ? linha.oportunidades_dia : semana ? linha.oportunidades_semana : linha.oportunidades_mes
+      );
+    case "atendimentos_cs":
+      return dia
+        ? Number(linha.atendimentos_dia)
+        : semana
+          ? Number(linha.atendimentos_semana)
+          : undefined;
+    case "ligacoes":
+      return dia
+        ? Number(linha.ligacoes_dia)
+        : semana
+          ? Number(linha.ligacoes_semana)
+          : undefined;
+    case "outras_tarefas":
+      return dia
+        ? Number(linha.outras_tarefas_dia)
+        : semana
+          ? Number(linha.outras_tarefas_semana)
+          : undefined;
     case "conversao":
-      if (dia) return undefined;
+      if (!mes) return undefined;
       return Number(linha.orcamentos_mes) > 0
         ? umaCasa((Number(linha.convertidos_mes) / Number(linha.orcamentos_mes)) * 100)
         : null;
     case "cotacoes_prazo":
-      if (dia) return undefined;
+      if (!mes) return undefined;
       return cotacoes && Number(cotacoes.total) > 0 && cotacoes.percentual !== null
         ? umaCasa(Number(cotacoes.percentual))
         : null;
@@ -147,19 +207,54 @@ function calcularRitmo(periodo: Periodo, falta: number | null, minutos: number):
   return `1 a cada ${intervalo} min`;
 }
 
-// Quanto da meta do dia já deveria estar cumprido neste horário (expediente linear).
+// Fração do expediente de hoje já transcorrida (0 a 1).
+function fracaoDoDia(minutos: number): number {
+  return Math.min(
+    1,
+    Math.max(0, (minutos - INICIO_EXPEDIENTE_MIN) / (FIM_EXPEDIENTE_MIN - INICIO_EXPEDIENTE_MIN))
+  );
+}
+
+// Semana útil seg–sex que contém a data (YYYY-MM-DD, já em São Paulo).
+function semanaDe(data: string, minutos: number, diaUtil: boolean) {
+  const [a, m, d] = data.split("-").map(Number);
+  const hoje = new Date(Date.UTC(a, m - 1, d));
+  const dow = hoje.getUTCDay(); // 0 = domingo
+  const desdeSegunda = (dow + 6) % 7;
+  const segunda = new Date(hoje.getTime() - desdeSegunda * 86400000);
+  const sexta = new Date(segunda.getTime() + 4 * 86400000);
+  const fmt = (x: Date) =>
+    `${String(x.getUTCDate()).padStart(2, "0")}/${String(x.getUTCMonth() + 1).padStart(2, "0")}`;
+  const fimDeSemana = dow === 0 || dow === 6;
+  // Dias úteis já encerrados (seg..ontem) + fração de hoje, sobre 5.
+  const encerrados = fimDeSemana ? 5 : desdeSegunda;
+  const hojeFracao = fimDeSemana || !diaUtil ? 0 : fracaoDoDia(minutos);
+  return {
+    fracao: Math.min(1, Math.max(0, (encerrados + hojeFracao) / 5)),
+    inicioISO: segunda.toISOString().slice(0, 10),
+    fimISO: sexta.toISOString().slice(0, 10),
+    label: `${fmt(segunda)} a ${fmt(sexta)}`,
+  };
+}
+
+// Quanto da meta já deveria estar cumprido agora (dia: expediente linear; semana: fração da semana).
 function calcularEsperado(
   periodo: Periodo,
   meta: number,
   realizado: number | null,
   minutos: number,
-  diaUtil: boolean
+  diaUtil: boolean,
+  fracaoSemana: number
 ): { esperado_agora: number | null; percentual_ritmo: number | null } {
-  if (periodo !== "dia" || !diaUtil) return { esperado_agora: null, percentual_ritmo: null };
-  const fracao = Math.min(
-    1,
-    Math.max(0, (minutos - INICIO_EXPEDIENTE_MIN) / (FIM_EXPEDIENTE_MIN - INICIO_EXPEDIENTE_MIN))
-  );
+  let fracao: number;
+  if (periodo === "dia") {
+    if (!diaUtil) return { esperado_agora: null, percentual_ritmo: null };
+    fracao = fracaoDoDia(minutos);
+  } else if (periodo === "semana") {
+    fracao = fracaoSemana;
+  } else {
+    return { esperado_agora: null, percentual_ritmo: null };
+  }
   const esperado = umaCasa(meta * fracao);
   return {
     esperado_agora: esperado,
@@ -202,15 +297,23 @@ export async function GET(req: NextRequest) {
     const diaHoje = Number(data.slice(8, 10));
     const diaUtil = contarDiasUteis(ano, mes, diaHoje) > contarDiasUteis(ano, mes, diaHoje - 1);
 
-    const [placar, cotacoes, metas] = await Promise.all([
+    const semana = semanaDe(data, minutos, diaUtil);
+
+    // Chamada nova: erro aqui nunca derruba a rota (devolve null naquela parte).
+    const urgentesPromessa = Promise.resolve(
+      supabase.rpc("fn_tt_urgentes_pendentes", { p_empresa_id: empresaId })
+    ).catch((e: unknown) => ({ data: null, error: e as { message?: string } }));
+
+    const [placar, cotacoes, metas, urgentes] = await Promise.all([
       supabase.rpc("fn_tt_placar_dia", { p_empresa_id: empresaId, p_data: data }),
       supabase.rpc("fn_tt_cotacoes_prazo", { p_empresa_id: empresaId, p_ano: ano, p_mes: mes }),
       supabase
         .from("tt_metas")
-        .select("funcionario_id, indicador, periodo, valor_meta")
+        .select("funcionario_id, indicador, periodo, valor_meta, valor_base, unidade")
         .eq("empresa_id", empresaId)
         .eq("ano", ano)
         .eq("mes", mes),
+      urgentesPromessa,
     ]);
 
     // supabase-js não lança em erro de consulta: sem isso a TV mostraria zeros.
@@ -221,6 +324,59 @@ export async function GET(req: NextRequest) {
       ((cotacoes.data ?? []) as LinhaCotacoes[]).map((c) => [c.funcionario_id, c])
     );
     const listaMetas = (metas.data ?? []) as Meta[];
+
+    // Alertas: cotações urgentes pendentes.
+    let alertas: { cotacoes_urgentes: number; urgente_mais_antiga: string | null } | null = null;
+    if (urgentes.error) {
+      console.warn("[tv/placar] fn_tt_urgentes_pendentes:", urgentes.error.message ?? urgentes.error);
+    } else {
+      const bruto = Array.isArray(urgentes.data) ? urgentes.data[0] : urgentes.data;
+      const total = Number(bruto?.total ?? 0);
+      alertas = {
+        cotacoes_urgentes: total > 0 ? total : 0,
+        urgente_mais_antiga: total > 0 && bruto?.mais_antigo ? String(bruto.mais_antigo) : null,
+      };
+    }
+
+    // Faturamento da equipe (meta sem dono), seg–sex da semana atual.
+    let faturamento: {
+      realizado: number;
+      base: number | null;
+      meta: number;
+      percentual: number;
+      esperado_agora: number;
+      percentual_ritmo: number | null;
+      periodo_label: string;
+    } | null = null;
+    const metasFat = listaMetas.filter(
+      (m) => m.funcionario_id === null && m.indicador === "faturamento" && Number(m.valor_meta) > 0
+    );
+    const metaFat = metasFat.find((m) => m.periodo === "semana") ?? metasFat[0];
+    if (metaFat) {
+      try {
+        const fat = await supabase.rpc("fn_tt_faturamento_periodo", {
+          p_empresa_id: empresaId,
+          p_inicio: semana.inicioISO,
+          p_fim: semana.fimISO,
+        });
+        if (fat.error) throw new Error(fat.error.message);
+        const realizado = Math.round(Number(fat.data ?? 0) * 100) / 100;
+        const meta = Number(metaFat.valor_meta);
+        const esperado = umaCasa(meta * semana.fracao);
+        faturamento = {
+          realizado,
+          base: metaFat.valor_base === null ? null : Number(metaFat.valor_base),
+          meta,
+          percentual: Math.min(100, Math.round((realizado / meta) * 100)),
+          esperado_agora: esperado,
+          percentual_ritmo:
+            esperado === 0 ? null : Math.min(100, Math.round((realizado / esperado) * 100)),
+          periodo_label: semana.label,
+        };
+      } catch (e) {
+        console.warn("[tv/placar] fn_tt_faturamento_periodo:", e instanceof Error ? e.message : e);
+      }
+    }
 
     const pessoas = ((placar.data ?? []) as LinhaPlacar[]).flatMap((linha) => {
       const indicadores = listaMetas
@@ -245,13 +401,15 @@ export async function GET(req: NextRequest) {
               chave: m.indicador,
               rotulo: ROTULOS[m.indicador],
               periodo: m.periodo,
+              unidade: m.unidade ?? null,
               realizado,
               meta,
+              base: m.valor_base === null || m.valor_base === undefined ? null : Number(m.valor_base),
               percentual:
                 realizado === null ? null : Math.min(100, Math.round((realizado / meta) * 100)),
               falta,
               ritmo: diaUtil ? calcularRitmo(m.periodo, falta, minutos) : null,
-              ...calcularEsperado(m.periodo, meta, realizado, minutos, diaUtil),
+              ...calcularEsperado(m.periodo, meta, realizado, minutos, diaUtil, semana.fracao),
             },
           ];
         });
@@ -280,10 +438,11 @@ export async function GET(req: NextRequest) {
           p.indicadores.filter((i) => i.periodo === "dia").map((i) => i.percentual_ritmo)
         )
       ),
+      faturamento,
     };
 
     return NextResponse.json(
-      { gerado_em: agora.toISOString(), data, equipe, pessoas },
+      { gerado_em: agora.toISOString(), data, alertas, equipe, pessoas },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {

@@ -1,27 +1,33 @@
 'use client'
 
 // Painel da TV (1920x1080, visto a ~5 m, sem ninguém operando).
+// Visual portado de docs/talenttrack-preview.html (só referência, não é servido).
 //
 // - Lê ?token= da URL e consulta /api/tv/placar a cada 45 s.
 // - Watchdog: 3 min sem um fetch bem-sucedido => location.reload().
-// - Cenas de 25 s em loop: Equipe -> pessoa 1 -> pessoa 2 -> ... -> Equipe.
-//   Sempre UMA pessoa por cena.
+// - Cenas de 25 s em loop: Equipe -> uma pessoa por cena -> Destaque. Não há
+//   avanço manual: ninguém opera a TV.
 // - Erro de rede nunca limpa a tela: mantém o último dado bom e acende um
 //   ponto discreto de "reconectando".
-// - Sem vermelho em nenhuma situação (painel de incentivo).
+// - Cor nunca é vermelha. Ela mede o ritmo (realizado contra o esperado até
+//   agora) quando existe esperado, senão o percentual contra a meta.
+// - A tela nunca diz o quanto "falta": cada card aponta o próximo passo.
 //
 // O palco é desenhado em 1920x1080 fixos e apenas escalado para caber na
 // janela — não há layout responsivo de propósito.
 
 import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+
+type Unidade = 'quantidade' | 'percentual' | 'moeda'
 
 interface Indicador {
   chave: string
   rotulo: string
-  periodo: 'dia' | 'mes'
+  periodo: 'dia' | 'semana' | 'mes'
+  unidade?: Unidade | null
   realizado: number | null
   meta: number
+  base?: number | null
   percentual: number | null
   falta: number | null
   ritmo: string | null
@@ -37,13 +43,25 @@ interface Pessoa {
   indicadores: Indicador[]
 }
 
+interface Faturamento {
+  realizado: number
+  base: number | null
+  meta: number
+  percentual: number
+  esperado_agora: number | null
+  percentual_ritmo: number | null
+  periodo_label: string
+}
+
 interface Placar {
   gerado_em: string
   data: string
+  alertas?: { cotacoes_urgentes: number; urgente_mais_antiga: string | null } | null
   equipe: {
     percentual_dia: number
     percentual_mes: number
     percentual_dia_ritmo: number | null
+    faturamento?: Faturamento | null
   }
   pessoas: Pessoa[]
 }
@@ -52,196 +70,469 @@ const INTERVALO_FETCH_MS = 45_000
 const TIMEOUT_FETCH_MS = 20_000
 const WATCHDOG_MS = 3 * 60_000
 const CENA_MS = 25_000
+const FUSO = 'America/Sao_Paulo'
 
-const COR_VERDE = '#22C55E'
-const COR_AMBAR = '#F59E0B'
-const COR_CINZA = '#64748B'
-const FUNDO = '#0B0E14'
-const TEXTO = '#F5F7FA'
+const COR_DIM = '#6B7684'
 
-const FONTE_NUMEROS = 'var(--font-barlow-condensed), "Arial Narrow", sans-serif'
-const FONTE_TEXTO = 'var(--font-inter), system-ui, sans-serif'
+type Nivel = 'bateu' | 'quase' | 'caminho' | 'comecou' | 'zero'
 
-// Nunca vermelho: abaixo de 70 fica cinza.
-function corDe(percentual: number | null): string {
-  if (percentual === null) return COR_CINZA
-  if (percentual >= 100) return COR_VERDE
-  if (percentual >= 70) return COR_AMBAR
-  return COR_CINZA
+const CORES: Record<Nivel, string> = {
+  bateu: '#22C55E',
+  quase: '#A3E635',
+  caminho: '#FACC15',
+  comecou: '#38BDF8',
+  zero: '#64748B',
 }
 
-function formatarNumero(n: number): string {
-  return n.toLocaleString('pt-BR', { maximumFractionDigits: 1 })
+function nivelDe(p: number): Nivel {
+  if (p >= 100) return 'bateu'
+  if (p >= 70) return 'quase'
+  if (p >= 40) return 'caminho'
+  if (p > 0) return 'comecou'
+  return 'zero'
 }
 
-function formatarData(iso: string): string {
-  const [a, m, d] = iso.split('-').map(Number)
-  if (!a || !m || !d) return ''
-  const texto = new Date(a, m - 1, d).toLocaleDateString('pt-BR', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  })
-  return texto.charAt(0).toUpperCase() + texto.slice(1)
+// Sem dado = cinza.
+function corDe(p: number | null | undefined): string {
+  return p === null || p === undefined ? COR_DIM : CORES[nivelDe(p)]
 }
 
-// Indicadores em % (conversão, cotações no prazo) levam o sinal.
-function sufixoDe(chave: string): string {
-  return chave === 'conversao' || chave === 'cotacoes_prazo' ? '%' : ''
+// Percentual que decide a cor: contra o esperado até agora quando ele existe
+// (e já é maior que zero), senão contra a meta.
+function percentualDaCor(realizado: number, meta: number, esperado: number | null): number {
+  if (esperado !== null && esperado > 0) return (realizado / esperado) * 100
+  return meta > 0 ? (realizado / meta) * 100 : 0
 }
 
-function Anel({ percentual, cor, tamanho }: { percentual: number | null; cor: string; tamanho: number }) {
-  const traco = 16
-  const raio = (tamanho - traco) / 2
-  const circ = 2 * Math.PI * raio
-  const cheio = Math.min(100, Math.max(0, percentual ?? 0))
+const FRASES: Record<Nivel, string[]> = {
+  bateu: ['Meta batida. Agora é lucro.', 'Fechou. Isso é consistência.', 'Bateu antes do fim. Respeito.'],
+  quase: [
+    'Tá quase. Dá pra fechar hoje.',
+    'No ritmo certo, segue assim.',
+    'Quase lá. Mais um empurrão.',
+    'Dá tempo de fechar.',
+  ],
+  caminho: ['Metade do caminho andado.', 'Tá rolando. Mantém o foco.', 'Cada um conta. Segue.'],
+  comecou: ['Começou. O resto é consequência.', 'Primeiro passo dado.', 'Tá em movimento.'],
+  zero: ['Dia novo, placar zerado.', 'Bora começar.', 'A primeira é a mais importante.'],
+}
+
+// TODO: vir do banco
+const FORCAS: [string, string][] = [
+  ['Ana Nascimento', 'Recorde: 16 orçamentos num dia'],
+  ['Joyce da Hora', 'Melhor conversão da casa'],
+  ['Laís Cristina', '241 atendimentos em 30 dias'],
+  ['Alexsandro da Hora', 'Metade das cotações em 18 min'],
+]
+
+function semAcento(t: string): string {
+  return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+}
+
+function forcaDe(nome: string): string | null {
+  const n = semAcento(nome)
+  return FORCAS.find(([quem]) => n.startsWith(semAcento(quem)))?.[1] ?? null
+}
+
+function textoUrgentes(n: number): string {
+  return n === 1 ? '1 COTAÇÃO URGENTE NÃO EFETUADA' : `${n} COTAÇÕES URGENTES NÃO EFETUADAS`
+}
+
+// ---------- formatação ----------
+
+function brl(v: number): string {
+  return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })
+}
+
+// A rota envia 'unidade'; sem ela cai no que já se sabe pela chave.
+function unidadeDe(ind: Indicador): Unidade {
+  if (ind.unidade) return ind.unidade
+  if (ind.chave === 'faturamento') return 'moeda'
+  if (ind.chave === 'conversao' || ind.chave === 'cotacoes_prazo') return 'percentual'
+  return 'quantidade'
+}
+
+function fmt(v: number, u: Unidade): string {
+  if (u === 'moeda') return brl(v)
+  if (u === 'percentual') return `${v.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`
+  return Math.round(v).toLocaleString('pt-BR')
+}
+
+function ProximoPasso({ ind }: { ind: Indicador }) {
+  const u = unidadeDe(ind)
+  if (ind.realizado === null) return <>Ainda sem dados no período.</>
+  const resto = ind.meta - ind.realizado
+  if (resto <= 0)
+    return (
+      <>
+        <b>Meta batida.</b> Tudo daqui é bônus.
+      </>
+    )
+  // Percentual vem antes do zero: "a primeira" não faz sentido para uma taxa.
+  if (u === 'percentual')
+    return (
+      <>
+        Mais <b>{fmt(resto, u)}</b> para a meta.
+      </>
+    )
+  if (ind.realizado === 0)
+    return (
+      <>
+        Próximo passo: <b>a primeira</b>.
+      </>
+    )
   return (
-    <svg width={tamanho} height={tamanho} viewBox={`0 0 ${tamanho} ${tamanho}`} style={{ flexShrink: 0 }}>
-      <circle cx={tamanho / 2} cy={tamanho / 2} r={raio} fill="none" stroke="#1E2633" strokeWidth={traco} />
-      <circle
-        cx={tamanho / 2}
-        cy={tamanho / 2}
-        r={raio}
-        fill="none"
-        stroke={cor}
-        strokeWidth={traco}
-        strokeLinecap="round"
-        strokeDasharray={circ}
-        strokeDashoffset={circ * (1 - cheio / 100)}
-        transform={`rotate(-90 ${tamanho / 2} ${tamanho / 2})`}
-        style={{ transition: 'stroke-dashoffset 0.8s ease' }}
-      />
-      <text
-        x="50%"
-        y="50%"
-        textAnchor="middle"
-        dominantBaseline="central"
-        fill={TEXTO}
-        style={{ fontFamily: FONTE_NUMEROS, fontSize: tamanho * 0.3, fontWeight: 700 }}
-      >
-        {percentual === null ? '—' : `${percentual}%`}
-      </text>
-    </svg>
+    <>
+      Próximo passo: <b>mais {u === 'moeda' ? brl(resto) : Math.ceil(resto)}</b>.
+    </>
   )
 }
 
-function CardIndicador({ ind, compacto }: { ind: Indicador; compacto: boolean }) {
-  const cor = corDe(ind.percentual_ritmo ?? ind.percentual)
-  const sufixo = sufixoDe(ind.chave)
-  const bateu = ind.percentual !== null && ind.percentual >= 100
+// ---------- destaque ----------
+
+interface Destaque {
+  nome: string
+  titulo: string
+  detalhe: string
+}
+
+const bateuMeta = (i: Indicador) => i.realizado !== null && i.realizado >= i.meta
+
+const doDia = (p: Pessoa) => p.indicadores.filter((i) => i.periodo === 'dia')
+
+// Média só dos indicadores diários; null se a pessoa não tem nenhum com dado.
+function percentualDoDia(p: Pessoa): number | null {
+  const valores = doDia(p).flatMap((i) =>
+    i.realizado !== null && i.meta > 0 ? [Math.min(100, (i.realizado / i.meta) * 100)] : []
+  )
+  if (valores.length === 0) return null
+  return Math.round(valores.reduce((a, b) => a + b, 0) / valores.length)
+}
+
+// Só o que é do dia elege destaque (preferindo meta diária batida): meta de
+// semana ou de mês vem acumulada e elegeria alguém logo de manhã.
+function destaqueDe(pessoas: Pessoa[]): Destaque | null {
+  const pontuando = pessoas.flatMap((p) => {
+    const pct = percentualDoDia(p)
+    return pct !== null && pct > 0 ? [{ p, pct, batido: doDia(p).find(bateuMeta) }] : []
+  })
+  if (pontuando.length === 0) return null
+  const comMeta = pontuando.filter((c) => c.batido)
+  const { p, pct, batido } = [...(comMeta.length > 0 ? comMeta : pontuando)].sort((a, b) => b.pct - a.pct)[0]
+  if (!batido || batido.realizado === null) {
+    return { nome: p.nome, titulo: `${pct}% da meta do dia`, detalhe: 'Maior percentual da equipe hoje' }
+  }
+  const u = unidadeDe(batido)
+  return {
+    nome: p.nome,
+    titulo: `Meta batida em ${batido.rotulo}`,
+    detalhe: `${fmt(batido.realizado, u)} de ${fmt(batido.meta, u)} hoje`,
+  }
+}
+
+// As frases de horário se sobrepõem à da faixa e só valem para quem tem meta
+// diária: "última hora" não faz sentido para um indicador de semana ou de mês.
+function frasePessoa(p: Pessoa, hora: number, volta: number): string | null {
+  const geral = p.percentual_geral
+  if (geral === null) return null
+  const hoje = percentualDoDia(p)
+  if (hora >= 17 && hoje !== null && hoje < 100) return 'Última hora. Ainda dá.'
+  if (hora < 10 && hoje === 0) return 'Dia novo, placar zerado.'
+  const lista = FRASES[nivelDe(geral)]
+  return lista[volta % lista.length]
+}
+
+function rotuloSetor(p: Pessoa): string {
+  const cs = p.indicadores.some((i) => i.chave === 'atendimentos_cs' || i.chave === 'pesquisas_cs')
+  const comercial = p.indicadores.some((i) =>
+    ['orcamentos', 'pedidos', 'conversao', 'oportunidades'].includes(i.chave)
+  )
+  if (cs && comercial) return 'CS + COMERCIAL'
+  return p.setor.toUpperCase()
+}
+
+// ---------- animações ----------
+
+// Número contando de 0 até o alvo sempre que a cena entra.
+function Contar({ alvo, unidade, ativa }: { alvo: number; unidade: Unidade; ativa: boolean }) {
+  const [txt, setTxt] = useState('0')
+  useEffect(() => {
+    if (!ativa) return
+    let raf = 0
+    const t0 = performance.now()
+    const dur = 900
+    const passo = (t: number) => {
+      const k = Math.min((t - t0) / dur, 1)
+      const v = alvo * (1 - Math.pow(1 - k, 3))
+      if (unidade === 'moeda') setTxt(brl(v))
+      else if (unidade === 'percentual')
+        setTxt(`${v.toLocaleString('pt-BR', { maximumFractionDigits: k < 1 ? 0 : 1 })}%`)
+      else setTxt(Math.round(v).toLocaleString('pt-BR'))
+      if (k < 1) raf = requestAnimationFrame(passo)
+    }
+    raf = requestAnimationFrame(passo)
+    return () => cancelAnimationFrame(raf)
+  }, [alvo, unidade, ativa])
+  return <>{txt}</>
+}
+
+// Barras começam vazias e enchem 90 ms depois de a cena entrar.
+function useEntrou(ativa: boolean): boolean {
+  const [entrou, setEntrou] = useState(false)
+  useEffect(() => {
+    const id = setTimeout(() => setEntrou(ativa), ativa ? 90 : 700)
+    return () => clearTimeout(id)
+  }, [ativa])
+  return entrou
+}
+
+interface Peca {
+  left: number
+  cor: string
+  dur: number
+  atraso: number
+}
+
+function Confete({ ligado }: { ligado: boolean }) {
+  const [pecas, setPecas] = useState<Peca[]>([])
+  useEffect(() => {
+    if (!ligado) return
+    const cores = ['#F05A28', '#22C55E', '#F5F7FA', '#FACC15']
+    let limpar: ReturnType<typeof setTimeout> | undefined
+    const inicio = setTimeout(() => {
+      setPecas(
+        Array.from({ length: 70 }, (_, i) => ({
+          left: Math.random() * 100,
+          cor: cores[i % 4],
+          dur: 2.2 + Math.random() * 1.6,
+          atraso: Math.random() * 0.5,
+        }))
+      )
+      limpar = setTimeout(() => setPecas([]), 4200)
+    }, 500)
+    return () => {
+      clearTimeout(inicio)
+      if (limpar) clearTimeout(limpar)
+    }
+  }, [ligado])
   return (
-    <div
-      style={{
-        background: '#141A24',
-        border: `3px solid ${cor}`,
-        borderRadius: 28,
-        padding: compacto ? '24px 32px' : '36px 40px',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        minWidth: 0,
-        overflow: 'hidden',
-      }}
-    >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
-          <div style={{ fontSize: 44, fontWeight: 600, lineHeight: 1.1, fontFamily: FONTE_TEXTO }}>{ind.rotulo}</div>
-          {bateu && (
-            <div
-              style={{
-                alignSelf: 'flex-start',
-                background: COR_VERDE,
-                color: FUNDO,
-                fontFamily: FONTE_NUMEROS,
-                fontWeight: 800,
-                fontSize: 40,
-                letterSpacing: 2,
-                padding: '4px 22px',
-                borderRadius: 999,
-              }}
-            >
-              META BATIDA
-            </div>
-          )}
+    <>
+      {pecas.map((p, i) => (
+        <div
+          key={i}
+          className="tt-conf"
+          style={{ left: `${p.left}%`, background: p.cor, animationDuration: `${p.dur}s`, animationDelay: `${p.atraso}s` }}
+        />
+      ))}
+    </>
+  )
+}
+
+// ---------- peças de tela ----------
+
+const MARCOS = [25, 50, 75]
+
+function CardIndicador({ ind, ativa, entrou }: { ind: Indicador; ativa: boolean; entrou: boolean }) {
+  const u = unidadeDe(ind)
+  const cor =
+    ind.realizado === null ? COR_DIM : corDe(percentualDaCor(ind.realizado, ind.meta, ind.esperado_agora))
+  const pct = ind.realizado !== null && ind.meta > 0 ? (ind.realizado / ind.meta) * 100 : 0
+  const ritmo = ind.esperado_agora !== null && ind.meta > 0 ? (ind.esperado_agora / ind.meta) * 100 : null
+  const bateu = ind.realizado !== null && ind.realizado >= ind.meta
+  return (
+    <div className="tt-card">
+      <div className="tt-linha1">
+        <div className="tt-rot">{ind.rotulo}</div>
+        {bateu && <div className="tt-selo">META BATIDA</div>}
+        <div className="tt-valor" style={{ color: cor }}>
+          {ind.realizado === null ? '—' : <Contar alvo={ind.realizado} unidade={u} ativa={ativa} />}{' '}
+          <em>de {fmt(ind.meta, u)}</em>
         </div>
-        <Anel percentual={ind.percentual} cor={cor} tamanho={compacto ? 132 : 180} />
       </div>
-
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, whiteSpace: 'nowrap' }}>
-        <span style={{ fontFamily: FONTE_NUMEROS, fontWeight: 700, fontSize: compacto ? 112 : 150, lineHeight: 1, color: cor }}>
-          {ind.realizado === null ? '—' : `${formatarNumero(ind.realizado)}${sufixo}`}
-        </span>
-        <span style={{ fontFamily: FONTE_NUMEROS, fontWeight: 500, fontSize: compacto ? 56 : 72, color: '#B6BECA' }}>
-          de {formatarNumero(ind.meta)}
-          {sufixo}
-        </span>
+      <div className="tt-barra">
+        <div
+          className="tt-fill"
+          style={{ width: entrou ? `${Math.min(100, Math.max(0, pct))}%` : 0, background: `linear-gradient(90deg,${cor},${cor}BB)` }}
+        />
+        {MARCOS.map((m, k) => (
+          <i
+            key={m}
+            className={`tt-pip${entrou && pct >= m ? ' ok' : ''}`}
+            style={{ left: `${m}%`, animationDelay: `${400 + k * 220}ms` }}
+          />
+        ))}
+        {/* abaixo de 5% a marca cola na ponta e não informa nada */}
+        {ritmo !== null && ritmo >= 5 && ritmo < 100 && (
+          <i className="tt-tick" style={{ left: `${ritmo}%` }}>
+            <b>ritmo</b>
+          </i>
+        )}
       </div>
+      <div className="tt-passo">
+        <ProximoPasso ind={ind} />
+      </div>
+    </div>
+  )
+}
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minHeight: compacto ? 70 : 90 }}>
-        {ind.esperado_agora !== null && (
-          <div style={{ fontSize: compacto ? 30 : 38, color: '#B6BECA', fontFamily: FONTE_TEXTO }}>
-            esperado agora: <strong style={{ color: TEXTO }}>{formatarNumero(ind.esperado_agora)}</strong>
+function CenaPessoa({
+  pessoa,
+  ativa,
+  volta,
+  hora,
+  urgentes,
+  topo,
+}: {
+  pessoa: Pessoa
+  ativa: boolean
+  volta: number
+  hora: number
+  urgentes: number
+  topo: number
+}) {
+  const entrou = useEntrou(ativa)
+  const geral = pessoa.percentual_geral
+  const forca = forcaDe(pessoa.nome)
+  const frase = frasePessoa(pessoa, hora, volta)
+  const alerta = urgentes > 0 && semAcento(pessoa.nome).startsWith('alexsandro')
+  return (
+    <div className={`tt-cena${ativa ? ' on' : ''}`} style={{ top: topo }}>
+      <div style={{ position: 'relative' }}>
+        <div className="tt-nome">{pessoa.nome}</div>
+        <div className="tt-papel">{rotuloSetor(pessoa)}</div>
+        {forca && <div className="tt-forca">★ {forca}</div>}
+        {alerta && (
+          <div className="tt-alerta">
+            <div className="tt-alerta-n">{urgentes}</div>
+            <div className="tt-alerta-l">
+              ⚠ {urgentes === 1 ? 'cotação urgente não efetuada' : 'cotações urgentes não efetuadas'}
+            </div>
           </div>
         )}
-        {ind.ritmo && (
-          <div style={{ fontSize: compacto ? 30 : 38, color: '#B6BECA', fontFamily: FONTE_TEXTO }}>{ind.ritmo}</div>
-        )}
+        <div className="tt-geral">
+          <div className="tt-geral-n" style={{ color: corDe(geral) }}>
+            {geral === null ? '—' : <Contar alvo={geral} unidade="percentual" ativa={ativa} />}
+          </div>
+          <div className="tt-geral-l">da meta</div>
+        </div>
       </div>
-    </div>
-  )
-}
-
-function CenaEquipe({ placar }: { placar: Placar }) {
-  const { percentual_dia_ritmo, percentual_mes } = placar.equipe
-  const corDia = corDe(percentual_dia_ritmo)
-  return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 24 }}>
-      <div style={{ fontSize: 64, letterSpacing: 10, textTransform: 'uppercase', color: '#B6BECA', fontFamily: FONTE_TEXTO }}>
-        Equipe · ritmo do dia
-      </div>
-      <div style={{ fontFamily: FONTE_NUMEROS, fontWeight: 800, fontSize: 480, lineHeight: 0.95, color: corDia }}>
-        {percentual_dia_ritmo === null ? '—' : `${percentual_dia_ritmo}%`}
-      </div>
-      <div style={{ fontFamily: FONTE_NUMEROS, fontWeight: 600, fontSize: 130, color: corDe(percentual_mes) }}>
-        {percentual_mes}% <span style={{ fontSize: 60, fontWeight: 500, color: '#B6BECA', fontFamily: FONTE_TEXTO }}>no mês</span>
-      </div>
-      <div style={{ fontSize: 52, color: '#B6BECA', fontFamily: FONTE_TEXTO, marginTop: 16 }}>{formatarData(placar.data)}</div>
-    </div>
-  )
-}
-
-function CenaPessoa({ pessoa }: { pessoa: Pessoa }) {
-  const n = pessoa.indicadores.length
-  const colunas = n <= 1 ? 1 : n === 2 ? 2 : n === 4 ? 2 : 3
-  const linhas = Math.ceil(n / colunas)
-  return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', padding: '56px 80px 64px', gap: 40 }}>
-      <div style={{ fontFamily: FONTE_NUMEROS, fontWeight: 800, fontSize: 150, lineHeight: 1, textAlign: 'center' }}>
-        {pessoa.nome}
-      </div>
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          display: 'grid',
-          gridTemplateColumns: `repeat(${colunas}, minmax(0, 1fr))`,
-          gridTemplateRows: `repeat(${linhas}, minmax(0, 1fr))`,
-          gap: 36,
-        }}
-      >
+      <div className={`tt-cards${pessoa.indicadores.length >= 4 ? ' duas' : ''}`}>
         {pessoa.indicadores.map((ind) => (
-          <CardIndicador key={`${ind.chave}-${ind.periodo}`} ind={ind} compacto={linhas > 1} />
+          <CardIndicador key={`${ind.chave}-${ind.periodo}`} ind={ind} ativa={ativa} entrou={entrou} />
         ))}
       </div>
+      {frase && <div className="tt-frase">{frase}</div>}
     </div>
   )
+}
+
+function CenaEquipe({ placar, ativa, topo }: { placar: Placar; ativa: boolean; topo: number }) {
+  const entrou = useEntrou(ativa)
+  const { faturamento: f, percentual_dia, percentual_dia_ritmo, percentual_mes } = placar.equipe
+  const c = f ? corDe(percentualDaCor(f.realizado, f.meta, f.esperado_agora)) : COR_DIM
+  const pct = f && f.meta > 0 ? (f.realizado / f.meta) * 100 : 0
+  const bateu = f ? pct >= 100 : percentual_mes >= 100
+  const base = f && f.base !== null && f.meta > 0 ? f.base : null
+  return (
+    <div className={`tt-cena${ativa ? ' on' : ''}`} style={{ top: topo }}>
+      <div className="tt-eq-tit">{f ? `Faturamento da semana · ${f.periodo_label}` : 'Equipe'}</div>
+      {f && (
+        <>
+          <div className="tt-eq-fat" style={{ color: c }}>
+            <Contar alvo={f.realizado} unidade="moeda" ativa={ativa} />
+          </div>
+          <div className="tt-eq-sub">
+            {base !== null && `base ${brl(base)} · `}meta {brl(f.meta)}
+          </div>
+          <div className="tt-termo">
+            <div
+              className="tt-fill"
+              style={{ width: entrou ? `${Math.min(100, Math.max(0, pct))}%` : 0, background: `linear-gradient(90deg,${c},${c}BB)` }}
+            />
+            {base !== null && (
+              <i className="tt-marco" style={{ left: `${Math.min((base / f.meta) * 100, 100)}%` }}>
+                <b>BASE</b>
+              </i>
+            )}
+            <i className="tt-marco meta" style={{ left: '99.3%' }}>
+              <b>META</b>
+            </i>
+          </div>
+        </>
+      )}
+      <div className="tt-eq-row" style={f ? undefined : { marginTop: 70 }}>
+        <div className="tt-mini">
+          <div className="tt-mini-l">Equipe hoje</div>
+          <div
+            className="tt-mini-n"
+            style={{ color: corDe(percentual_dia === 0 ? 0 : (percentual_dia_ritmo ?? percentual_dia)) }}
+          >
+            <Contar alvo={percentual_dia} unidade="percentual" ativa={ativa} />
+          </div>
+        </div>
+        <div className="tt-mini">
+          <div className="tt-mini-l">Mês</div>
+          <div className="tt-mini-n" style={{ color: corDe(percentual_mes) }}>
+            <Contar alvo={percentual_mes} unidade="percentual" ativa={ativa} />
+          </div>
+        </div>
+        {f && (
+          <div className="tt-mini">
+            <div className="tt-mini-l">Semana</div>
+            <div className="tt-mini-n" style={{ color: c }}>
+              <Contar alvo={Math.round(pct)} unidade="percentual" ativa={ativa} />
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="tt-frase">{bateu ? 'A equipe bateu. Isso é time.' : 'Juntos a gente chega.'}</div>
+    </div>
+  )
+}
+
+function CenaDestaque({ destaque, ativa, topo }: { destaque: Destaque; ativa: boolean; topo: number }) {
+  return (
+    <div className={`tt-cena${ativa ? ' on' : ''}`} style={{ top: topo }}>
+      <div className="tt-dest">
+        <div className="tt-trofeu">🏆</div>
+        <div className="tt-dest-k">Destaque</div>
+        <div className="tt-dest-q">{destaque.nome}</div>
+        <div className="tt-dest-o">{destaque.titulo}</div>
+        <div className="tt-dest-p">{destaque.detalhe}</div>
+      </div>
+    </div>
+  )
+}
+
+function relogioEmSaoPaulo(agora: Date): { hora: string; data: string } {
+  const partes = Object.fromEntries(
+    new Intl.DateTimeFormat('pt-BR', {
+      timeZone: FUSO,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+    })
+      .formatToParts(agora)
+      .map((p) => [p.type, p.value])
+  )
+  return {
+    hora: `${partes.hour}:${partes.minute}`,
+    data: `${String(partes.weekday).split('-')[0]}, ${partes.day} de ${partes.month}`.toUpperCase(),
+  }
 }
 
 export default function TvPage() {
   const [placar, setPlacar] = useState<Placar | null>(null)
   const [reconectando, setReconectando] = useState(false)
-  const [cena, setCena] = useState(0)
+  // n só cresce (serve de key para reiniciar animações); volta conta os ciclos.
+  const [{ cena, volta, n }, setRotacao] = useState({ cena: 0, volta: 0, n: 0 })
+  const totalCenas = useRef(1)
   const [escala, setEscala] = useState(1)
+  const [logoOk, setLogoOk] = useState(true)
+  const [relogio, setRelogio] = useState(() => relogioEmSaoPaulo(new Date()))
   const ultimoSucesso = useRef(Date.now())
 
   // Palco 1920x1080 escalado para caber na janela.
@@ -250,6 +541,12 @@ export default function TvPage() {
     ajustar()
     window.addEventListener('resize', ajustar)
     return () => window.removeEventListener('resize', ajustar)
+  }, [])
+
+  // Relógio.
+  useEffect(() => {
+    const id = setInterval(() => setRelogio(relogioEmSaoPaulo(new Date())), 20_000)
+    return () => clearInterval(id)
   }, [])
 
   // Busca periódica + watchdog.
@@ -292,67 +589,231 @@ export default function TvPage() {
     }
   }, [])
 
-  // Rotação de cenas.
-  useEffect(() => {
-    const id = setInterval(() => setCena((c) => c + 1), CENA_MS)
-    return () => clearInterval(id)
-  }, [])
-
   const pessoas = placar?.pessoas ?? []
-  const total = 1 + pessoas.length
-  const indice = cena % total
-  const pessoaAtual = indice > 0 ? pessoas[indice - 1] : null
+  const destaque = destaqueDe(pessoas)
+  const total = 1 + pessoas.length + (destaque ? 1 : 0)
+  const indice = cena < total ? cena : 0
+  const urgentes = placar?.alertas?.cotacoes_urgentes ?? 0
+  const topoCena = urgentes > 0 ? 170 : 112
+  const carregado = placar !== null
+
+  useEffect(() => {
+    totalCenas.current = total
+  }, [total])
+
+  // Rotação de cenas: só começa a contar quando há o que mostrar.
+  useEffect(() => {
+    if (!carregado) return
+    const id = setInterval(() => {
+      setRotacao((r) => {
+        const proxima = r.cena + 1
+        const reiniciou = proxima >= totalCenas.current
+        return { cena: reiniciou ? 0 : proxima, volta: r.volta + (reiniciou ? 1 : 0), n: r.n + 1 }
+      })
+    }, CENA_MS)
+    return () => clearInterval(id)
+  }, [carregado])
+
+  const pessoaAtual = indice > 0 ? pessoas[indice - 1] : undefined
+  const bateuAtual = pessoaAtual ? pessoaAtual.indicadores.some(bateuMeta) : false
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 99999,
-        background: FUNDO,
-        color: TEXTO,
-        overflow: 'hidden',
-        cursor: 'none',
-      }}
-    >
-      <div
-        style={{
-          position: 'absolute',
-          left: '50%',
-          top: '50%',
-          width: 1920,
-          height: 1080,
-          transform: `translate(-50%, -50%) scale(${escala})`,
-          transformOrigin: 'center center',
-          fontFamily: FONTE_TEXTO,
-        }}
-      >
+    <div className="tt-root">
+      <style dangerouslySetInnerHTML={{ __html: CSS }} />
+      <div className="tt-stage" style={{ transform: `translate(-50%, -50%) scale(${escala})` }}>
         {!placar ? (
-          <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: FONTE_NUMEROS, fontWeight: 700, fontSize: 160, letterSpacing: 6 }}>
-            TalentTrack
-          </div>
+          <div className="tt-carregando">TALENTTRACK</div>
         ) : (
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={pessoaAtual ? pessoaAtual.id : 'equipe'}
-              initial={{ opacity: 0, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 1.02 }}
-              transition={{ duration: 0.6, ease: 'easeInOut' }}
-              style={{ position: 'absolute', inset: 0 }}
-            >
-              {pessoaAtual ? <CenaPessoa pessoa={pessoaAtual} /> : <CenaEquipe placar={placar} />}
-            </motion.div>
-          </AnimatePresence>
+          <>
+            <div className="tt-topo">
+              <div className="tt-logo">
+                {logoOk && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img className="tt-marca" src="/rhocal-logo.png" alt="RHOCAL" onError={() => setLogoOk(false)} />
+                )}
+                <div>
+                  <div className="tt-marca-txt">RHOCAL</div>
+                  <div className="tt-marca-sub">TALENTTRACK</div>
+                </div>
+              </div>
+              <div className="tt-relogio">
+                <div className="tt-hora">{relogio.hora}</div>
+                <div className="tt-data">{relogio.data}</div>
+              </div>
+            </div>
+
+            {urgentes > 0 && (
+              <div className="tt-urgente">
+                <div className="tt-urgente-ponto" />
+                <span>{textoUrgentes(urgentes)}</span>
+              </div>
+            )}
+
+            <div className={urgentes > 0 ? 'tt-apertada' : undefined}>
+              <CenaEquipe placar={placar} ativa={indice === 0} topo={topoCena} />
+              {pessoas.map((p, i) => (
+                <CenaPessoa
+                  key={p.id}
+                  pessoa={p}
+                  ativa={indice === i + 1}
+                  volta={volta}
+                  hora={Number(relogio.hora.slice(0, 2))}
+                  urgentes={urgentes}
+                  topo={topoCena}
+                />
+              ))}
+              {destaque && <CenaDestaque destaque={destaque} ativa={indice === pessoas.length + 1} topo={topoCena} />}
+            </div>
+
+            <Confete key={n} ligado={bateuAtual} />
+
+            <div className="tt-pontos">
+              {Array.from({ length: total }, (_, i) => (
+                <s key={i} className={i === indice ? 'on' : ''} />
+              ))}
+            </div>
+            <div className="tt-prog">
+              <i key={n} style={{ animation: `tt-prog ${CENA_MS}ms linear forwards` }} />
+            </div>
+          </>
         )}
 
-        {reconectando && (
-          <div
-            title="Reconectando"
-            style={{ position: 'absolute', top: 28, right: 28, width: 18, height: 18, borderRadius: 999, background: COR_AMBAR, opacity: 0.7 }}
-          />
-        )}
+        {reconectando && <div className="tt-reconectando" title="Reconectando" />}
       </div>
     </div>
   )
 }
+
+const CSS = `
+.tt-root{position:fixed;inset:0;z-index:99999;background:#000;overflow:hidden;cursor:none;
+  font-family:"Segoe UI",system-ui,-apple-system,sans-serif;color:#F5F7FA}
+.tt-root *{box-sizing:border-box}
+.tt-stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;overflow:hidden;
+  transform-origin:center center;
+  background:radial-gradient(1200px 800px at 70% 15%,#121A24 0%,#07090C 60%)}
+.tt-stage::before{content:"";position:absolute;inset:-30%;
+  background:conic-gradient(from 0deg,transparent 0deg,rgba(240,90,40,.09) 70deg,transparent 140deg);
+  animation:tt-girar 26s linear infinite;pointer-events:none}
+@keyframes tt-girar{to{transform:rotate(360deg)}}
+.tt-carregando{position:absolute;inset:0;display:grid;place-items:center;font-size:140px;
+  font-weight:900;letter-spacing:12px}
+
+.tt-topo{position:absolute;top:0;left:0;right:0;height:112px;display:flex;align-items:center;
+  gap:28px;padding:0 64px;z-index:5}
+.tt-logo{display:flex;align-items:center;gap:16px}
+.tt-marca{width:72px;height:72px;border-radius:14px;display:block;box-shadow:0 0 48px rgba(240,90,40,.42)}
+.tt-marca-txt{font-size:26px;font-weight:800;letter-spacing:5px}
+.tt-marca-sub{font-size:13px;letter-spacing:4px;color:#6B7684;margin-top:3px}
+.tt-relogio{margin-left:auto;text-align:right}
+.tt-hora{font-size:40px;font-weight:800;font-variant-numeric:tabular-nums}
+.tt-data{font-size:15px;letter-spacing:3px;color:#6B7684;text-transform:uppercase}
+
+.tt-urgente{position:absolute;top:112px;left:0;right:0;height:58px;z-index:6;
+  background:linear-gradient(90deg,rgba(240,90,40,.20),rgba(240,90,40,.06));
+  border-top:1px solid rgba(240,90,40,.45);border-bottom:1px solid rgba(240,90,40,.45);
+  display:flex;align-items:center;gap:18px;padding:0 64px;animation:tt-pulsa 2.4s ease-in-out infinite}
+@keyframes tt-pulsa{0%,100%{opacity:.75}50%{opacity:1}}
+.tt-urgente-ponto{width:12px;height:12px;border-radius:50%;background:#F05A28;box-shadow:0 0 18px #F05A28}
+.tt-urgente span{font-size:21px;font-weight:800;letter-spacing:3px;color:#F05A28}
+
+.tt-cena{position:absolute;left:64px;right:64px;bottom:96px;top:112px;opacity:0;pointer-events:none;
+  transform:translateY(26px) scale(.995);
+  transition:opacity .55s ease,transform .55s cubic-bezier(.2,.7,.3,1)}
+.tt-cena.on{opacity:1;transform:none}
+
+.tt-nome{font-size:84px;font-weight:900;letter-spacing:-2.5px;line-height:1;white-space:nowrap}
+.tt-papel{font-size:16px;letter-spacing:6px;color:#6B7684;text-transform:uppercase;margin-top:10px}
+.tt-forca{display:inline-flex;align-items:center;gap:10px;margin-top:16px;background:rgba(34,197,94,.14);
+  border:1px solid rgba(34,197,94,.4);border-radius:999px;padding:8px 20px;font-size:19px;font-weight:700;color:#86EFAC}
+.tt-alerta{position:absolute;top:0;left:930px;width:480px;display:flex;align-items:center;gap:24px;
+  padding:18px 28px;border-radius:18px;background:#F05A28;color:#160803;box-shadow:0 0 56px rgba(240,90,40,.55)}
+.tt-alerta-n{font-size:104px;font-weight:900;line-height:.9;font-variant-numeric:tabular-nums}
+.tt-alerta-l{font-size:26px;font-weight:900;letter-spacing:2px;line-height:1.25;text-transform:uppercase}
+.tt-geral{position:absolute;top:0;right:0;text-align:right}
+.tt-geral-n{font-size:142px;font-weight:900;line-height:.86;letter-spacing:-6px;font-variant-numeric:tabular-nums}
+.tt-geral-l{font-size:14px;letter-spacing:5px;color:#6B7684;text-transform:uppercase}
+
+.tt-cards{margin-top:28px;display:flex;flex-direction:column;gap:16px}
+.tt-cards.duas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.tt-card{background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.015));
+  border:1px solid rgba(255,255,255,.07);border-radius:18px;padding:18px 30px 20px;position:relative}
+.tt-linha1{display:flex;align-items:center;gap:20px}
+.tt-rot{font-size:23px;font-weight:700;letter-spacing:2px;color:#AEB7C2;text-transform:uppercase}
+.tt-valor{margin-left:auto;font-size:50px;font-weight:900;font-variant-numeric:tabular-nums;
+  letter-spacing:-1px;white-space:nowrap}
+.tt-valor em{font-style:normal;font-size:26px;font-weight:700;color:#6B7684}
+
+.tt-barra{margin-top:16px;height:24px;border-radius:12px;background:rgba(255,255,255,.07);position:relative}
+.tt-fill{height:100%;border-radius:12px;width:0;transition:width 1.2s cubic-bezier(.2,.8,.2,1);
+  position:relative;overflow:hidden}
+.tt-fill::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);
+  transform:translateX(-100%);animation:tt-brilho 2.6s ease-in-out infinite}
+@keyframes tt-brilho{0%{transform:translateX(-100%)}60%,100%{transform:translateX(240%)}}
+.tt-pip{position:absolute;top:50%;width:14px;height:14px;margin-top:-7px;margin-left:-7px;border-radius:50%;
+  background:#0B1016;border:2px solid rgba(255,255,255,.22)}
+.tt-pip.ok{background:#22C55E;border:2px solid #fff;box-shadow:0 0 0 2px rgba(0,0,0,.25),0 2px 8px rgba(0,0,0,.6);
+  animation:tt-pop .5s cubic-bezier(.3,1.6,.5,1) both}
+@keyframes tt-pop{from{transform:scale(.3)}to{transform:scale(1.25)}}
+.tt-tick{position:absolute;top:-10px;bottom:-10px;width:3px;background:#fff;opacity:.8;border-radius:2px}
+.tt-tick b{position:absolute;top:-22px;left:50%;transform:translateX(-50%);font-size:12px;
+  letter-spacing:2px;color:#9AA4B0;font-weight:700;white-space:nowrap}
+.tt-passo{margin-top:14px;font-size:20px;font-weight:600;color:#9AA4B0}
+.tt-passo b{color:#F5F7FA}
+
+.tt-selo{background:#22C55E;color:#04230F;font-size:15px;font-weight:900;letter-spacing:3px;
+  padding:7px 16px;border-radius:9px;white-space:nowrap}
+.tt-cena.on .tt-selo{animation:tt-bate .9s ease-out}
+@keyframes tt-bate{0%{transform:scale(.4);opacity:0}60%{transform:scale(1.14)}100%{transform:scale(1);opacity:1}}
+
+/* com a faixa de urgente a cena perde 58px: cards mais justos */
+.tt-apertada .tt-cards{margin-top:24px;gap:14px}
+.tt-apertada .tt-card{padding:14px 30px 16px}
+.tt-apertada .tt-barra{margin-top:12px}
+.tt-apertada .tt-passo{margin-top:10px}
+
+/* abaixo da cena, rente ao rodapé, para não encostar no terceiro card */
+.tt-frase{position:absolute;left:64px;right:64px;bottom:-48px;font-size:38px;font-weight:700;
+  opacity:.94;letter-spacing:-.5px}
+.tt-frase::before{content:"";display:inline-block;width:46px;height:5px;border-radius:3px;
+  background:#F05A28;vertical-align:middle;margin-right:22px;margin-bottom:6px}
+
+.tt-eq-tit{font-size:21px;letter-spacing:8px;color:#6B7684;text-transform:uppercase}
+.tt-eq-fat{font-size:126px;font-weight:900;letter-spacing:-5px;line-height:1;margin-top:8px;
+  font-variant-numeric:tabular-nums}
+.tt-eq-sub{font-size:21px;color:#6B7684;margin-top:6px}
+.tt-termo{margin-top:44px;height:52px;border-radius:26px;background:rgba(255,255,255,.07);position:relative}
+.tt-termo .tt-fill{border-radius:26px}
+.tt-marco{position:absolute;top:-14px;bottom:-14px;width:3px;background:rgba(255,255,255,.5)}
+.tt-marco b{position:absolute;top:-28px;left:50%;transform:translateX(-50%);font-size:14px;
+  letter-spacing:2px;color:#9AA4B0;font-weight:800;white-space:nowrap}
+.tt-marco.meta{background:#F05A28;width:4px}
+.tt-marco.meta b{color:#F05A28}
+.tt-eq-row{margin-top:50px;display:flex;gap:24px}
+.tt-mini{flex:1;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);
+  border-radius:18px;padding:24px 28px}
+.tt-mini-l{font-size:14px;letter-spacing:4px;color:#6B7684;text-transform:uppercase}
+.tt-mini-n{font-size:62px;font-weight:900;margin-top:4px;font-variant-numeric:tabular-nums;letter-spacing:-2px}
+
+.tt-dest{text-align:center;padding-top:40px}
+.tt-trofeu{font-size:90px;animation:tt-flutua 2.6s ease-in-out infinite}
+@keyframes tt-flutua{0%,100%{transform:translateY(0)}50%{transform:translateY(-14px)}}
+.tt-dest-k{font-size:22px;letter-spacing:10px;color:#F05A28;text-transform:uppercase}
+.tt-dest-q{font-size:104px;font-weight:900;letter-spacing:-4px;margin-top:18px}
+.tt-dest-o{font-size:46px;font-weight:700;color:#A3E635;margin-top:14px}
+.tt-dest-p{font-size:26px;color:#6B7684;margin-top:24px}
+
+.tt-prog{position:absolute;left:0;right:0;bottom:0;height:5px;background:rgba(255,255,255,.06)}
+.tt-prog i{display:block;height:100%;background:#F05A28;width:0}
+@keyframes tt-prog{from{width:0}to{width:100%}}
+.tt-pontos{position:absolute;bottom:26px;left:50%;transform:translateX(-50%);display:flex;gap:10px}
+.tt-pontos s{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.18);text-decoration:none}
+.tt-pontos s.on{background:#F05A28;box-shadow:0 0 14px #F05A28}
+
+.tt-conf{position:absolute;width:11px;height:16px;border-radius:2px;top:-30px;
+  animation:tt-cai linear forwards;pointer-events:none;z-index:9}
+@keyframes tt-cai{to{transform:translateY(1150px) rotate(760deg);opacity:0}}
+
+.tt-reconectando{position:absolute;top:10px;right:10px;width:16px;height:16px;border-radius:999px;
+  background:#F59E0B;opacity:.8;z-index:20}
+`
