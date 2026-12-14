@@ -36,3 +36,7 @@ yarn-error.log*
 next-env.d.ts
 
 .vercel
+
+# local: log do dev server (contém o TV_TOKEN) e arquivos gerados
+dev.log
+Claude outputs/
