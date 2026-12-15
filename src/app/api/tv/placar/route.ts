@@ -39,6 +39,7 @@ type Chave =
   | "conversao"
   | "pesquisas_cs"
   | "cotacoes_prazo"
+  | "cotacoes_feitas"
   | "oportunidades"
   | "atendimentos_cs"
   | "ligacoes"
@@ -75,6 +76,12 @@ interface LinhaCotacoes {
   percentual: number | null;
 }
 
+interface LinhaCotacoesFeitas {
+  funcionario_id: string;
+  dia: number;
+  mes: number;
+}
+
 interface Meta {
   funcionario_id: string | null; // null = meta da equipe
   indicador: Chave;
@@ -106,6 +113,7 @@ const ROTULOS: Record<Chave, string> = {
   conversao: "Conversão",
   pesquisas_cs: "Pesquisas",
   cotacoes_prazo: "Cotações no prazo",
+  cotacoes_feitas: "Cotações feitas",
   oportunidades: "Oportunidades",
   atendimentos_cs: "Atendimentos",
   ligacoes: "Ligações",
@@ -143,7 +151,8 @@ function realizadoDe(
   chave: Chave,
   periodo: Periodo,
   linha: LinhaPlacar,
-  cotacoes: LinhaCotacoes | undefined
+  cotacoes: LinhaCotacoes | undefined,
+  feitas: LinhaCotacoesFeitas | undefined
 ): number | null | undefined {
   const dia = periodo === "dia";
   const semana = periodo === "semana";
@@ -181,6 +190,9 @@ function realizadoDe(
         : semana
           ? Number(linha.outras_tarefas_semana)
           : undefined;
+    case "cotacoes_feitas":
+      // O banco só mede por dia e por mês (fn_tt_cotacoes_contagem).
+      return dia ? Number(feitas?.dia ?? 0) : mes ? Number(feitas?.mes ?? 0) : undefined;
     case "conversao":
       if (!mes) return undefined;
       return Number(linha.orcamentos_mes) > 0
@@ -304,7 +316,12 @@ export async function GET(req: NextRequest) {
       supabase.rpc("fn_tt_urgentes_pendentes", { p_empresa_id: empresaId })
     ).catch((e: unknown) => ({ data: null, error: e as { message?: string } }));
 
-    const [placar, cotacoes, metas, urgentes] = await Promise.all([
+    // Idem: se a função nova não existir ainda, cotações feitas ficam em 0.
+    const feitasPromessa = Promise.resolve(
+      supabase.rpc("fn_tt_cotacoes_contagem", { p_empresa_id: empresaId, p_data: data })
+    ).catch((e: unknown) => ({ data: null, error: e as { message?: string } }));
+
+    const [placar, cotacoes, metas, urgentes, feitas] = await Promise.all([
       supabase.rpc("fn_tt_placar_dia", { p_empresa_id: empresaId, p_data: data }),
       supabase.rpc("fn_tt_cotacoes_prazo", { p_empresa_id: empresaId, p_ano: ano, p_mes: mes }),
       supabase
@@ -314,6 +331,7 @@ export async function GET(req: NextRequest) {
         .eq("ano", ano)
         .eq("mes", mes),
       urgentesPromessa,
+      feitasPromessa,
     ]);
 
     // supabase-js não lança em erro de consulta: sem isso a TV mostraria zeros.
@@ -322,6 +340,12 @@ export async function GET(req: NextRequest) {
 
     const cotacoesPorId = new Map(
       ((cotacoes.data ?? []) as LinhaCotacoes[]).map((c) => [c.funcionario_id, c])
+    );
+    if (feitas.error) {
+      console.warn("[tv/placar] fn_tt_cotacoes_contagem:", feitas.error.message ?? feitas.error);
+    }
+    const feitasPorId = new Map(
+      ((feitas.data ?? []) as LinhaCotacoesFeitas[]).map((c) => [c.funcionario_id, c])
     );
     const listaMetas = (metas.data ?? []) as Meta[];
 
@@ -389,7 +413,8 @@ export async function GET(req: NextRequest) {
             m.indicador,
             m.periodo,
             linha,
-            cotacoesPorId.get(linha.funcionario_id)
+            cotacoesPorId.get(linha.funcionario_id),
+            feitasPorId.get(linha.funcionario_id)
           );
           if (realizado === undefined) {
             console.warn(`[tv/placar] sem fonte para ${m.indicador} por ${m.periodo}`);

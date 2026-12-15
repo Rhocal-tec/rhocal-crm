@@ -438,85 +438,60 @@ function CenaPessoa({
   )
 }
 
-// Termômetro vertical do faturamento da semana (porte de termometro() no protótipo).
-function Termometro({ f, ativa, entrou }: { f: Faturamento; ativa: boolean; entrou: boolean }) {
-  const cor = corDe(percentualDaCor(f.realizado, f.meta, f.esperado_agora))
-  const pct = f.meta > 0 ? (f.realizado / f.meta) * 100 : 0
-  const altura = Math.min(100, Math.max(0, pct)) / 100
-  const ritmo = f.esperado_agora !== null && f.meta > 0 ? (f.esperado_agora / f.meta) * 100 : null
-  return (
-    <div className="tt-tm">
-      <div className="tt-tubo">
-        {MARCOS.map((m) => (
-          <i key={m} className="tt-risco" style={{ bottom: `${m}%` }}>
-            <b>{brl((f.meta * m) / 100)}</b>
-          </i>
-        ))}
-        <div
-          className="tt-merc"
-          style={{
-            height: entrou ? `calc((100% - 14px) * ${altura})` : 0,
-            background: `linear-gradient(180deg,${cor},${cor}AA)`,
-          }}
-        />
-        {/* mesma regra dos cards: abaixo de 5% a marca não informa nada */}
-        {ritmo !== null && ritmo >= 5 && ritmo < 100 && (
-          <i className="tt-alvo" style={{ bottom: `${ritmo}%` }}>
-            <b>ritmo</b>
-          </i>
-        )}
-      </div>
-      <div className="tt-bulbo">
-        <i style={{ background: cor, boxShadow: `0 0 34px ${cor}` }} />
-      </div>
-      <div className="tt-tm-val" style={{ color: cor }}>
-        <Contar alvo={f.realizado} unidade="moeda" ativa={ativa} />
-      </div>
-      <div className="tt-tm-pc">
-        {Math.round(pct)}% de {brl(f.meta)}
-        <br />
-        {f.periodo_label}
-        {f.base !== null && ` · base ${brl(f.base)}`}
-      </div>
-    </div>
-  )
-}
-
+// Termômetro vertical do faturamento da semana (porte de cenaEquipe() no protótipo):
+// termômetro à esquerda, bloco de texto à direita.
 function CenaEquipe({ placar, ativa, topo }: { placar: Placar; ativa: boolean; topo: number }) {
   const entrou = useEntrou(ativa)
-  const { faturamento: f, percentual_dia, percentual_dia_ritmo, percentual_mes } = placar.equipe
-  const c = f ? corDe(percentualDaCor(f.realizado, f.meta, f.esperado_agora)) : COR_DIM
+  const { faturamento: f, percentual_mes } = placar.equipe
   const pct = f && f.meta > 0 ? (f.realizado / f.meta) * 100 : 0
   const bateu = f ? pct >= 100 : percentual_mes >= 100
+  const cor = f ? corDe(percentualDaCor(f.realizado, f.meta, f.esperado_agora)) : '#8A94A1'
+  const altura = Math.min(100, Math.max(0, pct)) / 100
+  const ritmo = f && f.esperado_agora !== null && f.meta > 0 ? (f.esperado_agora / f.meta) * 100 : null
   return (
     <div className={`tt-cena${ativa ? ' on' : ''}`} style={{ top: topo }}>
-      <div className="tt-eq-tit">{f ? 'Faturamento da semana' : 'Equipe'}</div>
-      {f && <Termometro f={f} ativa={ativa} entrou={entrou} />}
-      <div className="tt-eq-row" style={f ? undefined : { marginTop: 70 }}>
-        <div className="tt-mini">
-          <div className="tt-mini-l">Equipe hoje</div>
-          <div
-            className="tt-mini-n"
-            style={{ color: corDe(percentual_dia === 0 ? 0 : (percentual_dia_ritmo ?? percentual_dia)) }}
-          >
-            <Contar alvo={percentual_dia} unidade="percentual" ativa={ativa} />
-          </div>
-        </div>
-        <div className="tt-mini">
-          <div className="tt-mini-l">Mês</div>
-          <div className="tt-mini-n" style={{ color: corDe(percentual_mes) }}>
-            <Contar alvo={percentual_mes} unidade="percentual" ativa={ativa} />
-          </div>
-        </div>
-        {f && (
-          <div className="tt-mini">
-            <div className="tt-mini-l">Semana</div>
-            <div className="tt-mini-n" style={{ color: c }}>
-              <Contar alvo={Math.round(pct)} unidade="percentual" ativa={ativa} />
+      {f ? (
+        <div className="tt-eqwrap">
+          <div className="tt-tm">
+            <div className="tt-tubo">
+              {MARCOS.map((m) => (
+                <i key={m} className="tt-risco" style={{ bottom: `${m}%` }}>
+                  <b>{brl((f.meta * m) / 100)}</b>
+                </i>
+              ))}
+              <div
+                className="tt-merc"
+                style={{
+                  height: entrou ? `calc((100% - 22px) * ${altura})` : 0,
+                  background: `linear-gradient(180deg,${cor},${cor}AA)`,
+                }}
+              />
+              {/* mesma regra dos cards: abaixo de 5% a marca não informa nada */}
+              {ritmo !== null && ritmo >= 5 && ritmo < 100 && (
+                <i className="tt-alvo" style={{ bottom: `${ritmo}%` }}>
+                  <b>ritmo</b>
+                </i>
+              )}
+            </div>
+            <div className="tt-bulbo">
+              <i style={{ background: cor, boxShadow: `0 0 50px ${cor}` }} />
             </div>
           </div>
-        )}
-      </div>
+          <div className="tt-eqinfo">
+            <div className="tt-eqcap">Faturamento da semana</div>
+            <div className="tt-eqval" style={{ color: cor }}>
+              <Contar alvo={f.realizado} unidade="moeda" ativa={ativa} />
+            </div>
+            <div className="tt-eqmeta">de {brl(f.meta)}</div>
+            <div className="tt-eqper">{f.periodo_label}</div>
+            <div className="tt-eqpc" style={{ color: cor }}>
+              {Math.round(pct)}%
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="tt-eq-tit">Equipe</div>
+      )}
       <div className="tt-frase">{bateu ? 'A equipe bateu. Isso é time.' : 'Juntos a gente chega.'}</div>
     </div>
   )
@@ -804,7 +779,6 @@ const CSS = `
 .tt-apertada .tt-card{padding:14px 30px 16px}
 .tt-apertada .tt-barra{margin-top:12px}
 .tt-apertada .tt-passo{margin-top:10px}
-.tt-apertada .tt-tubo{height:340px}
 
 /* abaixo da cena, rente ao rodapé, para não encostar no terceiro card */
 .tt-frase{position:absolute;left:64px;right:64px;bottom:-48px;font-size:38px;font-weight:700;
@@ -813,32 +787,32 @@ const CSS = `
   background:#F05A28;vertical-align:middle;margin-right:22px;margin-bottom:6px}
 
 .tt-eq-tit{font-size:21px;letter-spacing:8px;color:#6B7684;text-transform:uppercase;text-align:center}
-.tt-tm{display:flex;flex-direction:column;align-items:center;margin-top:16px}
-.tt-tubo{width:84px;height:400px;border-radius:42px;position:relative;background:rgba(255,255,255,.06);
-  border:3px solid rgba(255,255,255,.16);box-shadow:inset 0 0 30px rgba(0,0,0,.5)}
-.tt-merc{position:absolute;left:7px;right:7px;bottom:7px;height:0;border-radius:36px;
-  transition:height 1.5s cubic-bezier(.2,.8,.2,1)}
-.tt-merc::after{content:"";position:absolute;inset:0;border-radius:36px;
+.tt-eqwrap{display:flex;align-items:center;justify-content:center;gap:150px;height:100%;padding-bottom:60px}
+.tt-tm{display:flex;flex-direction:column;align-items:center}
+.tt-tubo{width:148px;height:620px;border-radius:74px;position:relative;background:rgba(255,255,255,.06);
+  border:4px solid rgba(255,255,255,.18);box-shadow:inset 0 0 44px rgba(0,0,0,.6)}
+.tt-merc{position:absolute;left:11px;right:11px;bottom:11px;height:0;border-radius:63px;
+  transition:height 1.6s cubic-bezier(.2,.8,.2,1)}
+.tt-merc::after{content:"";position:absolute;inset:0;border-radius:63px;
   background:linear-gradient(180deg,rgba(255,255,255,.35),transparent 40%)}
-.tt-bulbo{width:124px;height:124px;border-radius:50%;margin-top:-26px;position:relative;
-  border:3px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);
-  display:grid;place-items:center;box-shadow:inset 0 0 30px rgba(0,0,0,.5)}
-.tt-bulbo i{width:96px;height:96px;border-radius:50%;display:block;animation:tt-bater 2.2s ease-in-out infinite}
-@keyframes tt-bater{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
-.tt-risco{position:absolute;left:-16px;width:16px;height:2px;background:rgba(255,255,255,.3)}
-.tt-risco b{position:absolute;right:22px;top:-11px;font-size:17px;color:#8A94A1;font-weight:700;white-space:nowrap}
-.tt-alvo{position:absolute;left:-10px;right:-10px;height:4px;background:#F05A28;border-radius:2px;
-  box-shadow:0 0 16px #F05A28}
-.tt-alvo b{position:absolute;left:calc(100% + 16px);top:-12px;font-size:17px;
+.tt-bulbo{width:208px;height:208px;border-radius:50%;margin-top:-44px;position:relative;
+  border:4px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);
+  display:grid;place-items:center;box-shadow:inset 0 0 44px rgba(0,0,0,.6)}
+.tt-bulbo i{width:166px;height:166px;border-radius:50%;display:block;animation:tt-bater 2.2s ease-in-out infinite}
+@keyframes tt-bater{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+.tt-risco{position:absolute;left:-22px;width:22px;height:3px;background:rgba(255,255,255,.3)}
+.tt-risco b{position:absolute;right:30px;top:-14px;font-size:19px;color:#8A94A1;font-weight:700;white-space:nowrap}
+.tt-alvo{position:absolute;left:-14px;right:-14px;height:5px;background:#F05A28;border-radius:3px;
+  box-shadow:0 0 20px #F05A28}
+.tt-alvo b{position:absolute;left:calc(100% + 20px);top:-15px;font-size:20px;
   font-weight:900;color:#F05A28;white-space:nowrap}
-.tt-tm-val{font-size:56px;font-weight:900;line-height:1.1;margin-top:12px;letter-spacing:-1px;
+.tt-eqinfo{max-width:760px}
+.tt-eqcap{font-size:24px;letter-spacing:9px;color:#6B7684;text-transform:uppercase}
+.tt-eqval{font-size:168px;font-weight:900;line-height:.9;letter-spacing:-7px;margin-top:14px;
   font-variant-numeric:tabular-nums}
-.tt-tm-pc{font-size:19px;line-height:1.35;color:#9AA4B0;text-align:center}
-.tt-eq-row{margin-top:24px;display:flex;gap:24px}
-.tt-mini{flex:1;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);
-  border-radius:18px;padding:24px 28px}
-.tt-mini-l{font-size:14px;letter-spacing:4px;color:#6B7684;text-transform:uppercase}
-.tt-mini-n{font-size:62px;font-weight:900;margin-top:4px;font-variant-numeric:tabular-nums;letter-spacing:-2px}
+.tt-eqmeta{font-size:38px;color:#AEB7C2;margin-top:18px;font-weight:600}
+.tt-eqper{font-size:24px;color:#6B7684;margin-top:10px;letter-spacing:3px}
+.tt-eqpc{font-size:64px;font-weight:900;margin-top:28px}
 
 .tt-dest{text-align:center;padding-top:40px}
 .tt-trofeu{font-size:90px;animation:tt-flutua 2.6s ease-in-out infinite}

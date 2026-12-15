@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>TalentTrack — Preview</title>
+<style>
+  :root{
+    --bg:#07090C; --ink:#F5F7FA; --dim:#6B7684;
+    --marca:#F05A28;
+    --bateu:#22C55E;   /* 100%+  */
+    --quase:#A3E635;   /* 70-99  */
+    --caminho:#FACC15; /* 40-69  */
+    --comecou:#38BDF8; /* 1-39   */
+    --zero:#64748B;    /* 0      */
+    --linha:rgba(255,255,255,.07);
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;background:#000;overflow:hidden;
+    font-family:"Segoe UI",system-ui,-apple-system,sans-serif}
+  #wrap{position:fixed;inset:0;display:grid;place-items:center}
+  #stage{width:1920px;height:1080px;position:relative;overflow:hidden;
+    background:radial-gradient(1200px 800px at 72% 12%,#121A24 0%,var(--bg) 62%);
+    transform-origin:center center}
+  #stage::before{content:"";position:absolute;inset:-30%;
+    background:conic-gradient(from 0deg,transparent 0deg,rgba(240,90,40,.09) 70deg,transparent 140deg);
+    animation:girar 26s linear infinite;pointer-events:none}
+  @keyframes girar{to{transform:rotate(360deg)}}
+
+  .topo{position:absolute;top:0;left:0;right:0;height:112px;display:flex;
+    align-items:center;gap:18px;padding:0 64px;z-index:5}
+  .marca{width:72px;height:72px;border-radius:14px;display:block;
+    box-shadow:0 0 48px rgba(240,90,40,.42)}
+  .marca-txt{font-size:26px;font-weight:800;letter-spacing:5px;color:var(--ink)}
+  .marca-sub{font-size:13px;letter-spacing:4px;color:var(--dim);margin-top:3px}
+  .relogio{margin-left:auto;text-align:right}
+  .hora{font-size:40px;font-weight:800;font-variant-numeric:tabular-nums}
+  .data{font-size:15px;letter-spacing:3px;color:var(--dim);text-transform:uppercase}
+
+  .urgente{position:absolute;top:112px;left:0;right:0;height:58px;z-index:6;
+    background:linear-gradient(90deg,rgba(240,90,40,.20),rgba(240,90,40,.06));
+    border-top:1px solid rgba(240,90,40,.45);border-bottom:1px solid rgba(240,90,40,.45);
+    display:flex;align-items:center;gap:18px;padding:0 64px;animation:pulsa 2.4s ease-in-out infinite}
+  @keyframes pulsa{0%,100%{opacity:.75}50%{opacity:1}}
+  .urgente .ponto{width:12px;height:12px;border-radius:50%;background:var(--marca);
+    box-shadow:0 0 18px var(--marca)}
+  .urgente span{font-size:21px;font-weight:800;letter-spacing:3px;color:var(--marca)}
+
+  .cena{position:absolute;inset:112px 64px 96px;opacity:0;pointer-events:none;
+    transform:translateY(26px);transition:opacity .5s ease,transform .5s cubic-bezier(.2,.7,.3,1)}
+  .cena.on{opacity:1;transform:none}
+
+  .nome{font-size:84px;font-weight:900;letter-spacing:-2.5px;line-height:1}
+  .papel{font-size:16px;letter-spacing:6px;color:var(--dim);text-transform:uppercase;margin-top:10px}
+  .forca{display:inline-flex;align-items:center;gap:10px;margin-top:16px;
+    background:rgba(34,197,94,.14);border:1px solid rgba(34,197,94,.4);
+    border-radius:999px;padding:8px 20px;font-size:19px;font-weight:700;color:#86EFAC}
+  .geral{position:absolute;top:0;right:0;text-align:right}
+  .geral .n{font-size:142px;font-weight:900;line-height:.86;letter-spacing:-6px;
+    font-variant-numeric:tabular-nums}
+  .geral .l{font-size:14px;letter-spacing:5px;color:var(--dim);text-transform:uppercase}
+
+  .cards{margin-top:40px;display:flex;flex-direction:column;gap:22px}
+  .card{background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.015));
+    border:1px solid var(--linha);border-radius:18px;padding:22px 30px 26px;position:relative}
+  .l1{display:flex;align-items:baseline;gap:20px}
+  .rot{font-size:23px;font-weight:700;letter-spacing:2px;color:#AEB7C2;text-transform:uppercase}
+  .valor{margin-left:auto;font-size:50px;font-weight:900;font-variant-numeric:tabular-nums;
+    letter-spacing:-1px}
+  .valor em{font-style:normal;font-size:26px;font-weight:700;color:var(--dim)}
+
+  .barra{margin-top:16px;height:24px;border-radius:12px;background:rgba(255,255,255,.07);
+    position:relative}
+  .fill{height:100%;border-radius:12px;width:0;position:relative;overflow:hidden;
+    transition:width 1.2s cubic-bezier(.2,.8,.2,1)}
+  .fill::after{content:"";position:absolute;inset:0;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);
+    transform:translateX(-100%);animation:brilho 2.6s ease-in-out infinite}
+  @keyframes brilho{0%{transform:translateX(-100%)}60%,100%{transform:translateX(240%)}}
+  /* marcos de 25/50/75 — vitórias pequenas no caminho */
+  .pip{position:absolute;top:50%;width:14px;height:14px;margin-top:-7px;margin-left:-7px;
+    border-radius:50%;background:#0B1016;border:2px solid rgba(255,255,255,.22);
+    transition:all .5s ease}
+  .pip.ok{background:var(--bateu);border-color:var(--bateu);
+    box-shadow:0 0 16px rgba(34,197,94,.9);transform:scale(1.25)}
+  .tick{position:absolute;top:-10px;bottom:-10px;width:3px;background:#fff;opacity:.8;
+    border-radius:2px}
+  .tick b{position:absolute;top:-24px;left:50%;transform:translateX(-50%);font-size:12px;
+    letter-spacing:2px;color:#9AA4B0;font-weight:700;white-space:nowrap}
+
+  .passo{margin-top:14px;font-size:20px;font-weight:600;color:#9AA4B0}
+  .passo b{color:var(--ink)}
+  .selo{position:absolute;top:18px;right:30px;background:var(--bateu);color:#04230F;
+    font-size:15px;font-weight:900;letter-spacing:3px;padding:7px 16px;border-radius:9px;
+    animation:bate .9s ease-out}
+  @keyframes bate{0%{transform:scale(.4);opacity:0}60%{transform:scale(1.14)}100%{transform:scale(1)}}
+
+  .frase{position:absolute;left:64px;right:64px;bottom:40px;font-size:38px;font-weight:700;
+    opacity:.94;letter-spacing:-.5px}
+  .frase::before{content:"";display:inline-block;width:46px;height:5px;border-radius:3px;
+    background:var(--marca);vertical-align:middle;margin-right:22px;margin-bottom:6px}
+
+  .eq-tit{font-size:21px;letter-spacing:8px;color:var(--dim);text-transform:uppercase}
+  .eq-fat{font-size:126px;font-weight:900;letter-spacing:-5px;line-height:1;margin-top:8px;
+    font-variant-numeric:tabular-nums}
+  .eq-sub{font-size:21px;color:var(--dim);margin-top:6px}
+  .termo{margin-top:44px;height:52px;border-radius:26px;background:rgba(255,255,255,.07);
+    position:relative}
+  .termo .fill{border-radius:26px}
+  .marco{position:absolute;top:-14px;bottom:-14px;width:3px;background:rgba(255,255,255,.5)}
+  .marco b{position:absolute;top:-28px;left:50%;transform:translateX(-50%);font-size:14px;
+    letter-spacing:2px;color:#9AA4B0;font-weight:800;white-space:nowrap}
+  .marco.meta{background:var(--marca);width:4px}
+  .marco.meta b{color:var(--marca)}
+  .eq-row{margin-top:50px;display:flex;gap:24px}
+  .mini{flex:1;background:rgba(255,255,255,.04);border:1px solid var(--linha);
+    border-radius:18px;padding:24px 28px}
+  .mini .l{font-size:14px;letter-spacing:4px;color:var(--dim);text-transform:uppercase}
+  .mini .n{font-size:62px;font-weight:900;margin-top:4px;font-variant-numeric:tabular-nums;
+    letter-spacing:-2px}
+
+  /* destaque */
+  .dest{text-align:center;padding-top:40px}
+  .dest .k{font-size:22px;letter-spacing:10px;color:var(--marca);text-transform:uppercase}
+  .dest .q{font-size:104px;font-weight:900;letter-spacing:-4px;margin-top:18px}
+  .dest .o{font-size:46px;font-weight:700;color:#A3E635;margin-top:14px}
+  .dest .p{font-size:26px;color:var(--dim);margin-top:24px}
+  .estrela{font-size:90px;animation:flutua 2.6s ease-in-out infinite}
+  @keyframes flutua{0%,100%{transform:translateY(0)}50%{transform:translateY(-14px)}}
+
+  /* ---- termometro vertical ---- */
+  .eqwrap{display:flex;align-items:center;justify-content:center;gap:150px;height:100%;
+    padding-bottom:60px}
+  .tm{display:flex;flex-direction:column;align-items:center}
+  .tubo{width:148px;height:620px;border-radius:74px;position:relative;
+    background:rgba(255,255,255,.06);border:4px solid rgba(255,255,255,.18);
+    box-shadow:inset 0 0 44px rgba(0,0,0,.6)}
+  .merc{position:absolute;left:11px;right:11px;bottom:11px;height:0;border-radius:63px;
+    transition:height 1.6s cubic-bezier(.2,.8,.2,1)}
+  .merc::after{content:"";position:absolute;inset:0;border-radius:63px;
+    background:linear-gradient(180deg,rgba(255,255,255,.35),transparent 40%)}
+  .bulbo{width:208px;height:208px;border-radius:50%;margin-top:-44px;position:relative;
+    border:4px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);
+    display:grid;place-items:center;box-shadow:inset 0 0 44px rgba(0,0,0,.6)}
+  .bulbo i{width:166px;height:166px;border-radius:50%;display:block;
+    animation:bater 2.2s ease-in-out infinite}
+  @keyframes bater{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+  .risco{position:absolute;left:-22px;width:22px;height:3px;background:rgba(255,255,255,.3)}
+  .risco b{position:absolute;right:30px;top:-14px;font-size:19px;color:#8A94A1;
+    font-weight:700;white-space:nowrap}
+  .alvo{position:absolute;left:-14px;right:-14px;height:5px;background:var(--marca);
+    border-radius:3px;box-shadow:0 0 20px var(--marca)}
+  .alvo b{position:absolute;left:calc(100% + 20px);top:-15px;font-size:20px;
+    font-weight:900;color:var(--marca);white-space:nowrap}
+  .eqinfo{max-width:760px}
+  .eqinfo .cap{font-size:24px;letter-spacing:9px;color:var(--dim);text-transform:uppercase}
+  .eqinfo .val{font-size:168px;font-weight:900;line-height:.9;letter-spacing:-7px;
+    margin-top:14px;font-variant-numeric:tabular-nums}
+  .eqinfo .meta{font-size:38px;color:#AEB7C2;margin-top:18px;font-weight:600}
+  .eqinfo .per{font-size:24px;color:var(--dim);margin-top:10px;letter-spacing:3px}
+  .eqinfo .pcbig{font-size:64px;font-weight:900;margin-top:28px}
+
+  .prog{position:absolute;left:0;right:0;bottom:0;height:5px;background:rgba(255,255,255,.06)}
+  .prog i{display:block;height:100%;background:var(--marca);width:0}
+  .pontos{position:absolute;bottom:26px;left:50%;transform:translateX(-50%);display:flex;gap:10px}
+  .pontos s{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.18);
+    text-decoration:none}
+  .pontos s.on{background:var(--marca);box-shadow:0 0 14px var(--marca)}
+
+  .conf{position:absolute;width:11px;height:16px;border-radius:2px;top:-30px;
+    animation:cai linear forwards;pointer-events:none;z-index:9}
+  @keyframes cai{to{transform:translateY(1150px) rotate(760deg);opacity:0}}
+
+  .ctl{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:60;
+    display:flex;gap:10px;font-family:monospace}
+  .ctl button{background:#161C25;color:#9AA4B0;border:1px solid #2A3340;border-radius:8px;
+    padding:9px 18px;font-size:12px;letter-spacing:2px;cursor:pointer}
+  .ctl button.on{background:var(--marca);color:#0B0B0B;border-color:var(--marca);font-weight:800}
+</style>
+</head>
+<body>
+<div id="wrap"><div id="stage">
+  <div class="topo">
+    <img class="marca" src="rhocal-logo.png" alt="RHOCAL" onerror="this.style.display='none'">
+    <div><div class="marca-txt">RHOCAL</div><div class="marca-sub">TALENTTRACK</div></div>
+    <div class="relogio"><div class="hora" id="hora">08:00</div>
+      <div class="data" id="data">SEGUNDA, 14 DE DEZEMBRO</div></div>
+  </div>
+  <div class="urgente" id="urgente" style="display:none">
+    <div class="ponto"></div><span id="urgente-txt"></span>
+  </div>
+  <div id="cenas"></div>
+  <div class="pontos" id="pontos"></div>
+  <div class="prog"><i id="prog"></i></div>
+</div></div>
+
+<div class="ctl">
+  <button id="b1" class="on">SEGUNDA 8H</button>
+  <button id="b2">QUINTA 16H</button>
+</div>
+
+<script>
+const MANHA={
+  hora:"08:12",data:"SEGUNDA, 14 DE DEZEMBRO",urgentes:0,
+  equipe:{dia:0,mes:4,fatMes:30138,espMes:69090,
+    fat:{real:8317,base:null,meta:40000,esp:2960,label:"14/12 a 18/12"}},
+  destaque:{quem:"Joyce da Hora",oque:"3 semanas seguidas crescendo",extra:"1 → 2 → 3 → 5 oportunidades"},
+  pessoas:[
+    {nome:"Ana Nascimento",setor:"comercial",forca:"Recorde: 16 orçamentos num dia",ind:[
+      {rot:"Orçamentos",real:0,meta:10,esp:0.2,un:"q"},
+      {rot:"Pedidos",real:0,meta:2,esp:0.04,un:"q"},
+      {rot:"Conversão",real:15,meta:32,esp:null,un:"p"}]},
+    {nome:"Joyce da Hora",setor:"comercial",forca:"Melhor conversão da casa",ind:[
+      {rot:"Orçamentos",real:0,meta:5,esp:0.1,un:"q"},
+      {rot:"Oportunidades",real:0,meta:5,esp:0.1,un:"q"},
+      {rot:"Conversão",real:28.6,meta:30,esp:null,un:"p"}]},
+    {nome:"Laís Cristina",setor:"cs + comercial",forca:"241 atendimentos em 30 dias",ind:[
+      {rot:"Atendimentos",real:1,meta:13,esp:0.3,un:"q"},
+      {rot:"Pesquisas",real:0,meta:3,esp:0.06,un:"q"},
+      {rot:"Oportunidades",real:0,meta:5,esp:0.1,un:"q"}]},
+    {nome:"Alexsandro da Hora",setor:"compras",forca:"Metade das cotações em 18 min",ind:[
+      {rot:"Cotações no prazo",real:66.7,meta:85,esp:null,un:"p"}]}
+  ]};
+const TARDE={
+  hora:"16:13",data:"QUINTA, 17 DE DEZEMBRO",urgentes:1,
+  equipe:{dia:62,mes:72,fatMes:50200,espMes:109000,
+    fat:{real:28400,base:null,meta:40000,esp:30720,label:"14/12 a 18/12"}},
+  destaque:{quem:"Laís Cristina",oque:"8 oportunidades na semana",extra:"meta era 5"},
+  pessoas:[
+    {nome:"Ana Nascimento",setor:"comercial",forca:"Recorde: 16 orçamentos num dia",ind:[
+      {rot:"Orçamentos",real:7,meta:10,esp:8.1,un:"q"},
+      {rot:"Pedidos",real:2,meta:2,esp:1.6,un:"q"},
+      {rot:"Conversão",real:29,meta:32,esp:null,un:"p"}]},
+    {nome:"Joyce da Hora",setor:"comercial",forca:"Melhor conversão da casa",ind:[
+      {rot:"Orçamentos",real:3,meta:5,esp:4,un:"q"},
+      {rot:"Oportunidades",real:5,meta:5,esp:4,un:"q"},
+      {rot:"Conversão",real:31,meta:30,esp:null,un:"p"}]},
+    {nome:"Laís Cristina",setor:"cs + comercial",forca:"241 atendimentos em 30 dias",ind:[
+      {rot:"Atendimentos",real:11,meta:13,esp:10.5,un:"q"},
+      {rot:"Pesquisas",real:2,meta:3,esp:2.4,un:"q"},
+      {rot:"Oportunidades",real:8,meta:5,esp:4,un:"q"}]},
+    {nome:"Alexsandro da Hora",setor:"compras",forca:"Metade das cotações em 18 min",ind:[
+      {rot:"Cotações no prazo",real:79,meta:85,esp:null,un:"p"}]}
+  ]};
+
+const FR={
+  bateu:["Meta batida. Agora é lucro.","Fechou. Isso é consistência.","Bateu antes do fim. Respeito."],
+  quase:["Tá quase. Falta pouco.","No ritmo certo, segue assim.","Quase lá, mais um empurrão."],
+  caminho:["Metade do caminho andado.","Tá rolando. Mantém o foco.","Cada um conta. Segue."],
+  comecou:["Começou. O resto é consequência.","Primeiro passo dado.","Tá em movimento."],
+  zero:["Dia novo, placar zerado.","Bora começar.","A primeira é a mais importante."]
+};
+const nivel=p=>p>=100?"bateu":p>=70?"quase":p>=40?"caminho":p>0?"comecou":"zero";
+const cor=n=>getComputedStyle(document.documentElement).getPropertyValue("--"+n).trim();
+const brl=v=>v.toLocaleString("pt-BR",{style:"currency",currency:"BRL",maximumFractionDigits:0});
+const fm=(v,u)=>u==="p"?v.toLocaleString("pt-BR",{maximumFractionDigits:1})+"%":
+                u==="m"?brl(v):String(Math.round(v*10)/10);
+
+function proximoPasso(i){
+  const falta=i.meta-i.real;
+  if(falta<=0) return "<b>Meta batida.</b> Tudo daqui é bônus.";
+  if(i.un==="p") return `Mais <b>${fm(falta,"p")}</b> para a meta.`;
+  if(i.real===0) return `Próximo passo: <b>a primeira</b>.`;
+  return `Próximo passo: <b>mais ${Math.ceil(falta)}</b>.`;
+}
+
+function cardInd(i){
+  const pct=i.meta>0?(i.real/i.meta)*100:0;
+  const refer=i.esp!=null&&i.esp>0?Math.min((i.real/i.esp)*100,150):pct;
+  const n=nivel(i.real>0?Math.max(refer,1):0), c=cor(n);
+  const tick=i.esp!=null&&i.meta>0?(i.esp/i.meta)*100:null;
+  const bateu=i.real>=i.meta;
+  const pips=[25,50,75].map(m=>`<i class="pip ${pct>=m?'ok':''}" style="left:${m}%"></i>`).join("");
+  return `<div class="card">
+    ${bateu?'<div class="selo">META BATIDA</div>':''}
+    <div class="l1"><div class="rot">${i.rot}</div>
+      <div class="valor" style="color:${c}">
+        <span data-n="${i.real}" data-u="${i.un}">0</span>
+        <em>de ${fm(i.meta,i.un)}</em></div></div>
+    <div class="barra"><div class="fill" data-w="${Math.min(pct,100)}"
+        style="background:linear-gradient(90deg,${c},${c}BB)"></div>
+      ${pips}
+      ${tick!=null&&tick<100?`<i class="tick" style="left:${tick}%"><b>ritmo</b></i>`:""}
+    </div>
+    <div class="passo">${proximoPasso(i)}</div></div>`;
+}
+
+function cenaPessoa(p){
+  const ms=p.ind.map(i=>i.meta>0?Math.min((i.real/i.meta)*100,100):0);
+  const geral=Math.round(ms.reduce((a,b)=>a+b,0)/ms.length);
+  const n=nivel(geral),c=cor(n),f=FR[n];
+  return `<div class="cena"><div style="position:relative">
+    <div class="nome">${p.nome}</div><div class="papel">${p.setor}</div>
+    <div class="forca">★ ${p.forca}</div>
+    <div class="geral"><div class="n" style="color:${c}" data-n="${geral}" data-u="p">0</div>
+      <div class="l">da meta de hoje</div></div></div>
+    <div class="cards">${p.ind.map(cardInd).join("")}</div>
+    <div class="frase">${f[Math.floor(Math.random()*f.length)]}</div></div>`;
+}
+
+function cenaEquipe(D){
+  const f=D.equipe.fat, pct=(f.real/f.meta)*100;
+  const refer=f.esp>0?(f.real/f.esp)*100:pct;
+  const c=cor(nivel(f.real>0?Math.max(refer,1):0));
+  const riscos=[25,50,75].map(m=>
+    `<i class="risco" style="bottom:${m}%"><b>${brl(f.meta*m/100)}</b></i>`).join("");
+  const alvo=f.esp>0&&f.esp<f.meta
+    ?`<i class="alvo" style="bottom:${Math.min((f.esp/f.meta)*100,100)}%"><b>ritmo</b></i>`:"";
+  return `<div class="cena"><div class="eqwrap">
+    <div class="tm">
+      <div class="tubo">${riscos}${alvo}
+        <div class="merc" data-h="${Math.min(pct,100)}"
+          style="background:linear-gradient(180deg,${c},${c}AA)"></div></div>
+      <div class="bulbo"><i style="background:${c};box-shadow:0 0 50px ${c}"></i></div>
+    </div>
+    <div class="eqinfo">
+      <div class="cap">Faturamento da semana</div>
+      <div class="val" style="color:${c}" data-n="${f.real}" data-u="m">0</div>
+      <div class="meta">de ${brl(f.meta)}</div>
+      <div class="per">${f.label}</div>
+      <div class="pcbig" style="color:${c}" data-n="${Math.round(pct)}" data-u="p">0</div>
+    </div></div>
+    <div class="frase">${pct>=100?"A equipe bateu. Isso é time.":"Juntos a gente chega."}</div></div>`;
+}
+
+function cenaDestaque(D){
+  return `<div class="cena"><div class="dest">
+    <div class="estrela">🏆</div>
+    <div class="k">Destaque</div>
+    <div class="q">${D.destaque.quem}</div>
+    <div class="o">${D.destaque.oque}</div>
+    <div class="p">${D.destaque.extra}</div></div></div>`;
+}
+
+let D=MANHA,els=[],pts=[],i=0,timer,DUR=9000;
+function montar(){
+  document.getElementById("hora").textContent=D.hora;
+  document.getElementById("data").textContent=D.data;
+  const b=document.getElementById("urgente");
+  if(D.urgentes>0){b.style.display="flex";
+    document.getElementById("urgente-txt").textContent=
+      D.urgentes===1?"1 COTAÇÃO URGENTE NÃO EFETUADA":D.urgentes+" COTAÇÕES URGENTES NÃO EFETUADAS";
+  } else b.style.display="none";
+  const html=[cenaEquipe(D),...D.pessoas.map(cenaPessoa),cenaDestaque(D)];
+  document.getElementById("cenas").innerHTML=html.join("");
+  els=[...document.querySelectorAll(".cena")];
+  if(D.urgentes>0)els.forEach(e=>e.style.top="170px");
+  document.getElementById("pontos").innerHTML=els.map(()=>"<s></s>").join("");
+  pts=[...document.querySelectorAll(".pontos s")];
+  mostrar(0);
+}
+function contar(el){
+  const alvo=parseFloat(el.dataset.n),u=el.dataset.u,t0=performance.now(),dur=900;
+  (function p(t){const k=Math.min((t-t0)/dur,1),e=1-Math.pow(1-k,3),v=alvo*e;
+    el.textContent=u==="m"?brl(v):u==="p"?Math.round(v)+"%":String(Math.round(v*10)/10);
+    if(k<1)requestAnimationFrame(p);})(t0);
+}
+function confete(){const cs=["#F05A28","#22C55E","#F5F7FA","#FACC15"];
+  for(let k=0;k<70;k++){const d=document.createElement("div");d.className="conf";
+    d.style.left=Math.random()*100+"%";d.style.background=cs[k%4];
+    d.style.animationDuration=(2.2+Math.random()*1.6)+"s";
+    d.style.animationDelay=(Math.random()*.5)+"s";
+    document.getElementById("stage").appendChild(d);setTimeout(()=>d.remove(),4200);}}
+function mostrar(n){
+  els.forEach(e=>e.classList.remove("on"));pts.forEach(p=>p.classList.remove("on"));
+  i=(n+els.length)%els.length;const el=els[i];
+  el.classList.add("on");pts[i].classList.add("on");
+  el.querySelectorAll("[data-n]").forEach(x=>{x.textContent="0";contar(x)});
+  el.querySelectorAll(".fill").forEach(x=>{x.style.width="0";
+    setTimeout(()=>x.style.width=x.dataset.w+"%",90)});
+  el.querySelectorAll(".merc").forEach(x=>{x.style.height="0";
+    setTimeout(()=>x.style.height=`calc(${x.dataset.h}% - 14px)`,120)});
+  el.querySelectorAll(".pip.ok").forEach((x,k)=>{x.style.transform="scale(.3)";
+    setTimeout(()=>x.style.transform="scale(1.25)",500+k*220)});
+  if(el.querySelector(".selo"))setTimeout(confete,520);
+  const p=document.getElementById("prog");p.style.transition="none";p.style.width="0";
+  requestAnimationFrame(()=>{p.style.transition=`width ${DUR}ms linear`;p.style.width="100%"});
+  clearTimeout(timer);timer=setTimeout(()=>mostrar(i+1),DUR);
+}
+function escala(){const s=Math.min(innerWidth/1920,innerHeight/1080);
+  document.getElementById("stage").style.transform=`scale(${s})`}
+addEventListener("resize",escala);escala();
+document.getElementById("b1").onclick=()=>{D=MANHA;b1.classList.add("on");b2.classList.remove("on");montar()};
+document.getElementById("b2").onclick=()=>{D=TARDE;b2.classList.add("on");b1.classList.remove("on");montar()};
+montar();
+</script>
+</body>
+</html>
