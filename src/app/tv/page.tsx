@@ -86,6 +86,50 @@ type CenaTv =
   | { tipo: 'pessoa'; pessoa: Pessoa }
   | { tipo: 'destaque' }
 
+// Tela de abertura: só na primeira carga do dia (localStorage tt_abertura_em).
+// Fica no mínimo ABERTURA_MS e, se o primeiro fetch demorar mais, continua até os
+// dados chegarem (nunca mostra tela vazia). Recarga do watchdog no mesmo dia pula
+// a abertura: a equipe não pode ficar um minuto sem placar no meio do expediente.
+const ABERTURA_MS = 60_000
+const CHAVE_ABERTURA_EM = 'tt_abertura_em'
+const CHAVE_VERSICULO = 'tt_versiculo'
+const ABERTURA_FADE_MS = 900
+
+// Versículos — tradução João Ferreira de Almeida (domínio público).
+const VERSICULOS: [string, string][] = [
+  ["Tudo quanto fizerdes, fazei-o de coração, como ao Senhor.","Colossenses 3:23"],
+  ["A alma dos diligentes se engordará.","Provérbios 13:4"],
+  ["Confia ao Senhor as tuas obras, e teus pensamentos serão estabelecidos.","Provérbios 16:3"],
+  ["Tudo quanto te vier à mão para fazer, faze-o conforme as tuas forças.","Eclesiastes 9:10"],
+  ["A mão dos diligentes dominará.","Provérbios 12:24"],
+  ["Não nos cansemos de fazer o bem, porque a seu tempo ceifaremos.","Gálatas 6:9"],
+  ["Os pensamentos do diligente tendem só à abundância.","Provérbios 21:5"],
+  ["Posso todas as coisas naquele que me fortalece.","Filipenses 4:13"],
+  ["Como o ferro com o ferro se aguça, assim o homem ao seu amigo.","Provérbios 27:17"],
+  ["Melhores são dois do que um, porque têm melhor paga do seu trabalho.","Eclesiastes 4:9"],
+  ["Confirma sobre nós a obra das nossas mãos.","Salmos 90:17"],
+  ["A mão dos diligentes enriquece.","Provérbios 10:4"],
+  ["O vosso trabalho não é vão no Senhor.","1 Coríntios 15:58"],
+  ["Em todo trabalho há proveito.","Provérbios 14:23"],
+  ["Esforça-te e tem bom ânimo.","Josué 1:9"],
+  ["Viste a um homem diligente na sua obra? Perante reis será posto.","Provérbios 22:29"],
+  ["Pela manhã semeia a tua semente.","Eclesiastes 11:6"],
+  ["Sede fortes, porque a vossa obra tem uma recompensa.","2 Crônicas 15:7"],
+  ["A alma generosa prosperará.","Provérbios 11:25"],
+  ["Sede fervorosos no espírito, servindo ao Senhor.","Romanos 12:11"],
+  ["Correrão e não se cansarão.","Isaías 40:31"],
+  ["Comerás do trabalho das tuas mãos; feliz serás.","Salmos 128:2"],
+  ["Confia no Senhor de todo o teu coração.","Provérbios 3:5"],
+  ["Assim resplandeça a vossa luz diante dos homens.","Mateus 5:16"],
+  ["Corramos com paciência a carreira que nos está proposta.","Hebreus 12:1"],
+  ["Edificai-vos uns aos outros.","1 Tessalonicenses 5:11"],
+  ["Com muitos conselheiros há bom êxito.","Provérbios 15:22"],
+  ["O povo tinha ânimo para trabalhar.","Neemias 4:6"],
+  ["Que goze do bem de todo o seu trabalho.","Eclesiastes 3:13"],
+  ["Sê firme e corajoso; não temas.","Deuteronômio 31:6"],
+  ["Tudo o que fizer prosperará.","Salmos 1:3"],
+]
+
 const INTERVALO_FETCH_MS = 45_000
 const TIMEOUT_FETCH_MS = 20_000
 const WATCHDOG_MS = 3 * 60_000
@@ -590,6 +634,71 @@ function CenaDestaque({ destaque, ativa, topo }: { destaque: Destaque; ativa: bo
   )
 }
 
+// Data de hoje (YYYY-MM-DD) em São Paulo, independente do fuso do aparelho.
+function dataEmSaoPaulo(agora: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: FUSO,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(agora)
+}
+
+// Versículo sequencial: lê a posição guardada, soma 1 (módulo do tamanho da lista)
+// e grava de volta — percorre os 31 antes de repetir. Se o localStorage falhar,
+// sorteia um.
+function proximoVersiculo(): [string, string] {
+  const total = VERSICULOS.length
+  try {
+    const anterior = Number(window.localStorage.getItem(CHAVE_VERSICULO))
+    const indice = ((Number.isFinite(anterior) ? Math.trunc(anterior) : -1) + 1 + total) % total
+    window.localStorage.setItem(CHAVE_VERSICULO, String(indice))
+    return VERSICULOS[indice]
+  } catch {
+    return VERSICULOS[Math.floor(Math.random() * total)]
+  }
+}
+
+// Decide se a abertura aparece: só quando tt_abertura_em não é a data de hoje. A
+// data é gravada ANTES de avançar o versículo. Qualquer falha de localStorage =
+// mostra a abertura normalmente.
+function decidirAbertura(): { mostrar: boolean; versiculo: [string, string] | null } {
+  try {
+    const hoje = dataEmSaoPaulo(new Date())
+    if (window.localStorage.getItem(CHAVE_ABERTURA_EM) === hoje) return { mostrar: false, versiculo: null }
+    window.localStorage.setItem(CHAVE_ABERTURA_EM, hoje)
+  } catch {
+    // segue para mostrar a abertura
+  }
+  return { mostrar: true, versiculo: proximoVersiculo() }
+}
+
+function Abertura({ sai, data, versiculo }: { sai: boolean; data: string; versiculo: [string, string] }) {
+  const [logoOk, setLogoOk] = useState(true)
+  const [mascoteOk, setMascoteOk] = useState(true)
+  return (
+    <div className={`tt-abertura${sai ? ' sai' : ''}`}>
+      <div className="tt-ab-top">
+        {/* eslint-disable @next/next/no-img-element */}
+        {logoOk && <img className="tt-ab-logo" src="/rhocal-logo.png" alt="" onError={() => setLogoOk(false)} />}
+        {mascoteOk && <img className="tt-ab-masc" src="/mascote.png" alt="" onError={() => setMascoteOk(false)} />}
+        {/* eslint-enable @next/next/no-img-element */}
+      </div>
+      <div className="tt-ab-frase">
+        SÓ ENTRA NO BARCO
+        <br />
+        QUEM REMA
+      </div>
+      <div className="tt-ab-reg" />
+      <div className="tt-ab-vers">
+        <p>“{versiculo[0]}”</p>
+        <b>{versiculo[1]}</b>
+      </div>
+      <div className="tt-ab-data">{data}</div>
+    </div>
+  )
+}
+
 function relogioEmSaoPaulo(agora: Date): { hora: string; data: string } {
   const partes = Object.fromEntries(
     new Intl.DateTimeFormat('pt-BR', {
@@ -619,6 +728,14 @@ export default function TvPage() {
   const [escala, setEscala] = useState(1)
   const [logoOk, setLogoOk] = useState(true)
   const [relogio, setRelogio] = useState(() => relogioEmSaoPaulo(new Date()))
+  // 'decidindo' até o primeiro efeito no cliente (localStorage não existe no SSR).
+  const [abertura, setAbertura] = useState<{
+    modo: 'decidindo' | 'mostrar' | 'pular'
+    versiculo: [string, string] | null
+  }>({ modo: 'decidindo', versiculo: null })
+  const decidiu = useRef(false)
+  const [minimoCumprido, setMinimoCumprido] = useState(false)
+  const [aberturaFim, setAberturaFim] = useState(false)
   const ultimoSucesso = useRef(Date.now())
 
   // Palco 1920x1080 escalado para caber na janela.
@@ -691,15 +808,39 @@ export default function TvPage() {
   const indice = cena < total ? cena : 0
   const urgentes = placar?.alertas?.cotacoes_urgentes ?? 0
   const topoCena = urgentes > 0 ? 170 : 112
-  const carregado = placar !== null
+  // A abertura só cede quando os 10 s passaram E os dados chegaram.
+  const comAbertura = abertura.modo === 'mostrar'
+  const pronto = abertura.modo !== 'decidindo' && (!comAbertura || minimoCumprido) && placar !== null
+
+  // Uma vez só por carga (o ref protege contra o duplo efeito do StrictMode, que
+  // avançaria o versículo duas vezes e pularia a abertura na segunda).
+  useEffect(() => {
+    if (decidiu.current) return
+    decidiu.current = true
+    const { mostrar, versiculo } = decidirAbertura()
+    setAbertura({ modo: mostrar ? 'mostrar' : 'pular', versiculo })
+  }, [])
+
+  useEffect(() => {
+    if (!comAbertura) return
+    const id = setTimeout(() => setMinimoCumprido(true), ABERTURA_MS)
+    return () => clearTimeout(id)
+  }, [comAbertura])
+
+  // Depois do fade, tira a abertura da árvore.
+  useEffect(() => {
+    if (!pronto) return
+    const id = setTimeout(() => setAberturaFim(true), ABERTURA_FADE_MS + 100)
+    return () => clearTimeout(id)
+  }, [pronto])
 
   useEffect(() => {
     totalCenas.current = total
   }, [total])
 
-  // Rotação de cenas: só começa a contar quando há o que mostrar.
+  // Rotação de cenas: só começa depois da abertura, sempre pela primeira (equipe).
   useEffect(() => {
-    if (!carregado) return
+    if (!pronto) return
     const id = setInterval(() => {
       setRotacao((r) => {
         const proxima = r.cena + 1
@@ -708,7 +849,7 @@ export default function TvPage() {
       })
     }, CENA_MS)
     return () => clearInterval(id)
-  }, [carregado])
+  }, [pronto])
 
   const cenaAtual = cenas[indice]
   const pessoaAtual = cenaAtual?.tipo === 'pessoa' ? cenaAtual.pessoa : undefined
@@ -718,9 +859,7 @@ export default function TvPage() {
     <div className="tt-root">
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
       <div className="tt-stage" style={{ transform: `translate(-50%, -50%) scale(${escala})` }}>
-        {!placar ? (
-          <div className="tt-carregando">TALENTTRACK</div>
-        ) : (
+        {placar && (
           <>
             <div className="tt-topo">
               <div className="tt-logo">
@@ -748,7 +887,7 @@ export default function TvPage() {
 
             <div className={urgentes > 0 ? 'tt-apertada' : undefined}>
               {cenas.map((c, k) => {
-                const ativa = indice === k
+                const ativa = pronto && indice === k
                 if (c.tipo === 'equipe') return <CenaEquipe key="equipe" placar={placar} ativa={ativa} topo={topoCena} />
                 if (c.tipo === 'fech') {
                   const semana = c.periodo === 'semana'
@@ -789,17 +928,25 @@ export default function TvPage() {
               })}
             </div>
 
-            <Confete key={n} ligado={bateuAtual} />
+            <Confete key={n} ligado={pronto && bateuAtual} />
 
-            <div className="tt-pontos">
-              {Array.from({ length: total }, (_, i) => (
-                <s key={i} className={i === indice ? 'on' : ''} />
-              ))}
-            </div>
-            <div className="tt-prog">
-              <i key={n} style={{ animation: `tt-prog ${CENA_MS}ms linear forwards` }} />
-            </div>
+            {pronto && (
+              <>
+                <div className="tt-pontos">
+                  {Array.from({ length: total }, (_, i) => (
+                    <s key={i} className={i === indice ? 'on' : ''} />
+                  ))}
+                </div>
+                <div className="tt-prog">
+                  <i key={n} style={{ animation: `tt-prog ${CENA_MS}ms linear forwards` }} />
+                </div>
+              </>
+            )}
           </>
+        )}
+
+        {comAbertura && abertura.versiculo && !aberturaFim && (
+          <Abertura sai={pronto} data={relogio.data} versiculo={abertura.versiculo} />
         )}
 
         {reconectando && <div className="tt-reconectando" title="Reconectando" />}
@@ -819,8 +966,34 @@ const CSS = `
   background:conic-gradient(from 0deg,transparent 0deg,rgba(240,90,40,.09) 70deg,transparent 140deg);
   animation:tt-girar 26s linear infinite;pointer-events:none}
 @keyframes tt-girar{to{transform:rotate(360deg)}}
-.tt-carregando{position:absolute;inset:0;display:grid;place-items:center;font-size:140px;
-  font-weight:900;letter-spacing:12px}
+.tt-abertura{position:absolute;inset:0;z-index:40;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;
+  background:radial-gradient(900px 600px at 50% 40%,#16202C 0%,#05070A 70%);
+  transition:opacity ${ABERTURA_FADE_MS}ms ease}
+.tt-abertura.sai{opacity:0;pointer-events:none}
+.tt-ab-top{display:flex;align-items:center;gap:56px;margin-bottom:10px}
+.tt-ab-logo{width:150px;height:150px;border-radius:26px;display:block;
+  box-shadow:0 0 90px rgba(240,90,40,.5);animation:tt-entraL .9s cubic-bezier(.2,.9,.3,1.2) both}
+.tt-ab-masc{height:300px;display:block;animation:tt-entraM 1s cubic-bezier(.2,.9,.3,1.3) .25s both}
+@keyframes tt-entraL{from{opacity:0;transform:translateX(-80px) scale(.7)}}
+@keyframes tt-entraM{from{opacity:0;transform:translateX(90px) scale(.75)}}
+.tt-ab-frase{font-size:92px;font-weight:900;letter-spacing:-3px;text-align:center;line-height:1.02;margin-top:26px;
+  background:linear-gradient(100deg,#FFFFFF 20%,#F05A28 50%,#FFFFFF 80%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+  background-size:220% 100%;animation:tt-brilhaT 4.5s ease-in-out infinite,
+    tt-sobe .8s cubic-bezier(.2,.9,.3,1) .5s both}
+@keyframes tt-brilhaT{0%{background-position:160% 0}100%{background-position:-60% 0}}
+@keyframes tt-sobe{from{opacity:0;transform:translateY(34px)}}
+.tt-ab-reg{width:160px;height:6px;border-radius:3px;background:#F05A28;margin-top:34px;
+  animation:tt-cresce .8s ease .9s both}
+@keyframes tt-cresce{from{width:0;opacity:0}}
+.tt-ab-vers{max-width:1250px;text-align:center;margin-top:34px;
+  animation:tt-sobe .9s cubic-bezier(.2,.9,.3,1) 1.1s both}
+.tt-ab-vers p{font-size:38px;line-height:1.35;color:#D7DEE6;font-weight:500;font-style:italic;margin:0}
+.tt-ab-vers b{display:block;margin-top:16px;font-size:22px;letter-spacing:4px;color:#F05A28;
+  font-weight:800;font-style:normal}
+.tt-ab-data{position:absolute;bottom:56px;font-size:19px;letter-spacing:7px;color:#5A6472;
+  text-transform:uppercase;animation:tt-sobe .9s ease 1.4s both}
 
 .tt-topo{position:absolute;top:0;left:0;right:0;height:112px;display:flex;align-items:center;
   gap:28px;padding:0 64px;z-index:5}

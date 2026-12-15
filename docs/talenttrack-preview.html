@@ -170,6 +170,41 @@
     animation:cai linear forwards;pointer-events:none;z-index:9}
   @keyframes cai{to{transform:translateY(1150px) rotate(760deg);opacity:0}}
 
+  /* ---- abertura ---- */
+  #abertura{position:absolute;inset:0;z-index:40;display:flex;
+    align-items:center;justify-content:center;gap:90px;padding:0 110px;
+    background:radial-gradient(1000px 700px at 35% 50%,#16202C 0%,#05070A 72%);
+    transition:opacity .9s ease}
+  #abertura.sai{opacity:0;pointer-events:none}
+  .ab-masc{height:780px;flex:none;filter:drop-shadow(0 30px 60px rgba(0,0,0,.6));
+    animation:entraM 1.1s cubic-bezier(.2,.9,.3,1.25) both}
+  @keyframes entraM{from{opacity:0;transform:translateX(-110px) scale(.82)}}
+  .ab-dir{display:flex;flex-direction:column;align-items:flex-start;max-width:1000px}
+  .ab-marca{display:flex;align-items:center;gap:22px;
+    animation:sobe .8s cubic-bezier(.2,.9,.3,1) .2s both}
+  .ab-logo{width:104px;height:104px;border-radius:20px;
+    box-shadow:0 0 70px rgba(240,90,40,.5)}
+  .ab-marca span{font-size:34px;font-weight:800;letter-spacing:9px;color:#AEB7C2}
+  .ab-frase{font-size:88px;font-weight:900;letter-spacing:-3px;text-align:left;
+    line-height:1.02;margin-top:30px;
+    background:linear-gradient(100deg,#FFFFFF 20%,var(--marca) 50%,#FFFFFF 80%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    background-size:220% 100%;animation:brilhaT 4.5s ease-in-out infinite,
+      sobe .8s cubic-bezier(.2,.9,.3,1) .5s both}
+  @keyframes brilhaT{0%{background-position:160% 0}100%{background-position:-60% 0}}
+  @keyframes sobe{from{opacity:0;transform:translateY(34px)}}
+  .ab-reg{width:170px;height:6px;border-radius:3px;background:var(--marca);margin-top:32px;
+    animation:cresce .8s ease .9s both}
+  @keyframes cresce{from{width:0;opacity:0}}
+  .ab-vers{text-align:left;margin-top:32px;
+    animation:sobe .9s cubic-bezier(.2,.9,.3,1) 1.1s both}
+  .ab-vers p{font-size:36px;line-height:1.35;color:#D7DEE6;font-weight:500;font-style:italic}
+  .ab-vers b{display:block;margin-top:14px;font-size:21px;letter-spacing:4px;
+    color:var(--marca);font-weight:800;font-style:normal}
+  .ab-data{position:absolute;bottom:52px;left:50%;transform:translateX(-50%);
+    font-size:19px;letter-spacing:7px;color:#5A6472;
+    text-transform:uppercase;animation:sobe .9s ease 1.4s both}
+
   .ctl{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:60;
     display:flex;gap:10px;font-family:monospace}
   .ctl button{background:#161C25;color:#9AA4B0;border:1px solid #2A3340;border-radius:8px;
@@ -191,6 +226,20 @@
   <div id="cenas"></div>
   <div class="pontos" id="pontos"></div>
   <div class="prog"><i id="prog"></i></div>
+
+  <div id="abertura">
+    <img class="ab-masc" src="mascote.png" alt="" onerror="this.style.display='none'">
+    <div class="ab-dir">
+      <div class="ab-marca">
+        <img class="ab-logo" src="rhocal-logo.png" alt="" onerror="this.style.display='none'">
+        <span>RHOCAL</span>
+      </div>
+      <div class="ab-frase">SÓ ENTRA NO BARCO<br>QUEM REMA</div>
+      <div class="ab-reg"></div>
+      <div class="ab-vers"><p id="ab-texto"></p><b id="ab-ref"></b></div>
+    </div>
+    <div class="ab-data" id="ab-data"></div>
+  </div>
 </div></div>
 
 <div class="ctl">
@@ -331,6 +380,61 @@ function cenaDestaque(D){
     <div class="p">${D.destaque.extra}</div></div></div>`;
 }
 
+// Versículos — tradução João Ferreira de Almeida (domínio público).
+const VERSICULOS=[
+["Tudo quanto fizerdes, fazei-o de coração, como ao Senhor.","Colossenses 3:23"],
+["A alma dos diligentes se engordará.","Provérbios 13:4"],
+["Confia ao Senhor as tuas obras, e teus pensamentos serão estabelecidos.","Provérbios 16:3"],
+["Tudo quanto te vier à mão para fazer, faze-o conforme as tuas forças.","Eclesiastes 9:10"],
+["A mão dos diligentes dominará.","Provérbios 12:24"],
+["Não nos cansemos de fazer o bem, porque a seu tempo ceifaremos.","Gálatas 6:9"],
+["Os pensamentos do diligente tendem só à abundância.","Provérbios 21:5"],
+["Posso todas as coisas naquele que me fortalece.","Filipenses 4:13"],
+["Como o ferro com o ferro se aguça, assim o homem ao seu amigo.","Provérbios 27:17"],
+["Melhores são dois do que um, porque têm melhor paga do seu trabalho.","Eclesiastes 4:9"],
+["Confirma sobre nós a obra das nossas mãos.","Salmos 90:17"],
+["A mão dos diligentes enriquece.","Provérbios 10:4"],
+["O vosso trabalho não é vão no Senhor.","1 Coríntios 15:58"],
+["Em todo trabalho há proveito.","Provérbios 14:23"],
+["Esforça-te e tem bom ânimo.","Josué 1:9"],
+["Viste a um homem diligente na sua obra? Perante reis será posto.","Provérbios 22:29"],
+["Pela manhã semeia a tua semente.","Eclesiastes 11:6"],
+["Sede fortes, porque a vossa obra tem uma recompensa.","2 Crônicas 15:7"],
+["A alma generosa prosperará.","Provérbios 11:25"],
+["Sede fervorosos no espírito, servindo ao Senhor.","Romanos 12:11"],
+["Correrão e não se cansarão.","Isaías 40:31"],
+["Comerás do trabalho das tuas mãos; feliz serás.","Salmos 128:2"],
+["Confia no Senhor de todo o teu coração.","Provérbios 3:5"],
+["Assim resplandeça a vossa luz diante dos homens.","Mateus 5:16"],
+["Corramos com paciência a carreira que nos está proposta.","Hebreus 12:1"],
+["Edificai-vos uns aos outros.","1 Tessalonicenses 5:11"],
+["Com muitos conselheiros há bom êxito.","Provérbios 15:22"],
+["O povo tinha ânimo para trabalhar.","Neemias 4:6"],
+["Que goze do bem de todo o seu trabalho.","Eclesiastes 3:13"],
+["Sê firme e corajoso; não temas.","Deuteronômio 31:6"],
+["Tudo o que fizer prosperará.","Salmos 1:3"]
+];
+const ABERTURA_MS=60000;
+// Sequencial e persistido: nunca repete até passar pelos 31.
+function proximoVersiculo(){
+  let i=0;
+  try{
+    i=(parseInt(localStorage.getItem("tt_versiculo")||"-1",10)+1)%VERSICULOS.length;
+    localStorage.setItem("tt_versiculo",String(i));
+  }catch(e){ i=Math.floor(Math.random()*VERSICULOS.length); }
+  return VERSICULOS[i];
+}
+function abertura(){
+  const v=proximoVersiculo();
+  document.getElementById("ab-texto").textContent="“"+v[0]+"”";
+  document.getElementById("ab-ref").textContent=v[1];
+  document.getElementById("ab-data").textContent=D.data;
+  setTimeout(()=>{
+    document.getElementById("abertura").classList.add("sai");
+    mostrar(0);
+  },ABERTURA_MS);
+}
+
 let D=MANHA,els=[],pts=[],i=0,timer,DUR=9000;
 function montar(){
   document.getElementById("hora").textContent=D.hora;
@@ -381,7 +485,10 @@ function escala(){const s=Math.min(innerWidth/1920,innerHeight/1080);
 addEventListener("resize",escala);escala();
 document.getElementById("b1").onclick=()=>{D=MANHA;b1.classList.add("on");b2.classList.remove("on");montar()};
 document.getElementById("b2").onclick=()=>{D=TARDE;b2.classList.add("on");b1.classList.remove("on");montar()};
+document.getElementById("abertura").onclick=()=>{
+  document.getElementById("abertura").classList.add("sai");mostrar(0);};
 montar();
+abertura();
 </script>
 </body>
 </html>
