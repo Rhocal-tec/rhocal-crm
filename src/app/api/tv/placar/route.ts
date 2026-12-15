@@ -16,8 +16,14 @@
 //   não é a mesma coisa que 0%.
 // - Meta num período que o banco não mede (ex.: pesquisas_cs mensal) é omitida
 //   e avisada no log, em vez de aparecer zerada.
-// - Meta diária não é convertida em meta do mês: equipe.percentual_mes considera
-//   só os indicadores cadastrados como mensais.
+// - As metas dos funcionários são DIÁRIAS (exceto conversao e cotacoes_prazo, que
+//   são mensais). Os cards usam a meta diária como está; o fechamento da semana
+//   e do mês deriva: semana = diária x 5, mês = diária x dias úteis do mês
+//   (contarDiasUteis, nunca dias corridos). equipe.percentual_mes continua
+//   considerando só os indicadores cadastrados como mensais.
+// - Conversão só aparece com base mínima (CONVERSAO_BASE_MINIMA orçamentos no
+//   mês): com poucos orçamentos cada conversão move o percentual vários pontos
+//   e o número vira ruído.
 // - A resposta é pública na prática (fica na parede): só nomes e contadores.
 //   O detalhe de um erro vai para o log, nunca para o corpo.
 
@@ -30,6 +36,10 @@ export const dynamic = "force-dynamic";
 const FUSO = "America/Sao_Paulo";
 const INICIO_EXPEDIENTE_MIN = 8 * 60;
 const FIM_EXPEDIENTE_MIN = 18 * 60;
+const CONVERSAO_BASE_MINIMA = 15;
+const DIAS_UTEIS_SEMANA = 5;
+// Indicadores cuja meta é mensal por natureza: não derivam fechamento.
+const METAS_MENSAIS: Chave[] = ["conversao", "cotacoes_prazo"];
 
 type Periodo = "dia" | "semana" | "mes";
 type Unidade = "quantidade" | "percentual" | "moeda";
@@ -59,6 +69,12 @@ interface LinhaPlacar {
   ligacoes_semana: number;
   outras_tarefas_dia: number;
   outras_tarefas_semana: number;
+  // Colunas de mês acrescentadas depois: se o banco ainda não as devolve, o
+  // indicador volta a ser "não medido" (undefined) em vez de virar 0.
+  pesquisas_mes?: number;
+  atendimentos_mes?: number;
+  ligacoes_mes?: number;
+  outras_tarefas_mes?: number;
   orcamentos_semana: number;
   pedidos_semana: number;
   pesquisas_semana: number;
@@ -79,7 +95,16 @@ interface LinhaCotacoes {
 interface LinhaCotacoesFeitas {
   funcionario_id: string;
   dia: number;
+  semana?: number;
   mes: number;
+}
+
+interface ItemFechamento {
+  chave: Chave;
+  rotulo: string;
+  unidade: Unidade | null;
+  realizado: number;
+  meta: number;
 }
 
 interface Meta {
@@ -145,6 +170,11 @@ function agoraEmSaoPaulo(agora: Date) {
   };
 }
 
+// Coluna ausente (banco desatualizado) = undefined = "não medido".
+function numOuUndefined(v: number | null | undefined): number | undefined {
+  return v === undefined || v === null ? undefined : Number(v);
+}
+
 // undefined = o banco não mede esse indicador nesse período.
 // null = mede, mas não há base de cálculo ainda.
 function realizadoDe(
@@ -167,7 +197,7 @@ function realizadoDe(
         ? Number(linha.pesquisas_dia)
         : semana
           ? Number(linha.pesquisas_semana)
-          : undefined;
+          : numOuUndefined(linha.pesquisas_mes);
     case "oportunidades":
       return Number(
         dia ? linha.oportunidades_dia : semana ? linha.oportunidades_semana : linha.oportunidades_mes
@@ -177,22 +207,31 @@ function realizadoDe(
         ? Number(linha.atendimentos_dia)
         : semana
           ? Number(linha.atendimentos_semana)
-          : undefined;
+          : numOuUndefined(linha.atendimentos_mes);
     case "ligacoes":
       return dia
         ? Number(linha.ligacoes_dia)
         : semana
           ? Number(linha.ligacoes_semana)
-          : undefined;
+          : numOuUndefined(linha.ligacoes_mes);
     case "outras_tarefas":
       return dia
         ? Number(linha.outras_tarefas_dia)
         : semana
           ? Number(linha.outras_tarefas_semana)
-          : undefined;
+          : numOuUndefined(linha.outras_tarefas_mes);
     case "cotacoes_feitas":
-      // O banco só mede por dia e por mês (fn_tt_cotacoes_contagem).
-      return dia ? Number(feitas?.dia ?? 0) : mes ? Number(feitas?.mes ?? 0) : undefined;
+      // fn_tt_cotacoes_contagem mede dia, semana e mês. Sem a coluna semana
+      // (função antiga), a semana volta a ser "não medida".
+      return dia
+        ? Number(feitas?.dia ?? 0)
+        : mes
+          ? Number(feitas?.mes ?? 0)
+          : semana
+            ? feitas && feitas.semana === undefined
+              ? undefined
+              : Number(feitas?.semana ?? 0)
+            : undefined;
     case "conversao":
       if (!mes) return undefined;
       return Number(linha.orcamentos_mes) > 0
@@ -206,6 +245,57 @@ function realizadoDe(
     default:
       return undefined;
   }
+}
+
+// Fechamento (semana ou mês) de uma pessoa: acumulado do período contra a meta
+// diária x fator (5, ou os dias úteis do mês). Indicador que o banco não mede
+// no período (undefined/null) fica de fora.
+function montarFechamento(
+  metas: Meta[],
+  periodo: "semana" | "mes",
+  fator: number,
+  linha: LinhaPlacar,
+  cotacoes: LinhaCotacoes | undefined,
+  feitas: LinhaCotacoesFeitas | undefined
+): ItemFechamento[] {
+  const vistos = new Set<Chave>();
+  return metas
+    .filter((m) => m.periodo === "dia" && !METAS_MENSAIS.includes(m.indicador))
+    .sort((a, b) => ORDEM.indexOf(a.indicador) - ORDEM.indexOf(b.indicador))
+    .flatMap((m): ItemFechamento[] => {
+      const metaDiaria = Number(m.valor_meta);
+      if (!(metaDiaria > 0) || vistos.has(m.indicador)) return [];
+      const realizado = realizadoDe(m.indicador, periodo, linha, cotacoes, feitas);
+      if (realizado === undefined || realizado === null) return [];
+      vistos.add(m.indicador);
+      return [
+        {
+          chave: m.indicador,
+          rotulo: ROTULOS[m.indicador],
+          unidade: m.unidade ?? null,
+          realizado,
+          meta: umaCasa(metaDiaria * fator),
+        },
+      ];
+    });
+}
+
+// Dia útil de uma data YYYY-MM-DD: a contagem acumulada do mês cresce em relação
+// à do dia anterior (mesma regra usada para "hoje" na rota).
+function ehDiaUtil(iso: string): boolean {
+  const [a, m, d] = iso.split("-").map(Number);
+  return contarDiasUteis(a, m, d) > contarDiasUteis(a, m, d - 1);
+}
+
+// Hoje é o último dia útil da semana: dia útil, e nenhum dia útil de amanhã até a
+// sexta. Sexta em feriado => o fechamento cai na quinta.
+function ultimoDiaUtilDaSemana(hoje: string, sextaISO: string): boolean {
+  if (!ehDiaUtil(hoje)) return false;
+  const fim = Date.parse(sextaISO + "T00:00:00Z");
+  for (let t = Date.parse(hoje + "T00:00:00Z") + 86400000; t <= fim; t += 86400000) {
+    if (ehDiaUtil(new Date(t).toISOString().slice(0, 10))) return false;
+  }
+  return true;
 }
 
 function umaCasa(n: number): number {
@@ -311,6 +401,11 @@ export async function GET(req: NextRequest) {
 
     const semana = semanaDe(data, minutos, diaUtil);
 
+    // Cenas de fechamento: último dia útil da semana e último dia útil do mês.
+    const diasUteisMes = contarDiasUteis(ano, mes);
+    const fechamentoSemana = ultimoDiaUtilDaSemana(data, semana.fimISO);
+    const fechamentoMes = diaUtil && contarDiasUteis(ano, mes, diaHoje) === diasUteisMes;
+
     // Chamada nova: erro aqui nunca derruba a rota (devolve null naquela parte).
     const urgentesPromessa = Promise.resolve(
       supabase.rpc("fn_tt_urgentes_pendentes", { p_empresa_id: empresaId })
@@ -409,6 +504,12 @@ export async function GET(req: NextRequest) {
         .flatMap((m): Indicador[] => {
           const meta = Number(m.valor_meta);
           if (!(meta > 0)) return []; // meta zerada = meta retirada
+          if (m.indicador === "conversao" && Number(linha.orcamentos_mes) < CONVERSAO_BASE_MINIMA) {
+            console.warn(
+              `[tv/placar] conversao omitida para ${linha.nome}: ${Number(linha.orcamentos_mes)} orçamentos no mês (mínimo ${CONVERSAO_BASE_MINIMA})`
+            );
+            return [];
+          }
           const realizado = realizadoDe(
             m.indicador,
             m.periodo,
@@ -440,6 +541,9 @@ export async function GET(req: NextRequest) {
         });
 
       if (indicadores.length === 0) return [];
+      const metasDaPessoa = listaMetas.filter((m) => m.funcionario_id === linha.funcionario_id);
+      const cotacoesDaPessoa = cotacoesPorId.get(linha.funcionario_id);
+      const feitasDaPessoa = feitasPorId.get(linha.funcionario_id);
       return [
         {
           id: linha.funcionario_id,
@@ -447,6 +551,14 @@ export async function GET(req: NextRequest) {
           setor: linha.setor,
           percentual_geral: media(indicadores.map((i) => i.percentual)),
           indicadores,
+          fechamento: {
+            semana: fechamentoSemana
+              ? montarFechamento(metasDaPessoa, "semana", DIAS_UTEIS_SEMANA, linha, cotacoesDaPessoa, feitasDaPessoa)
+              : [],
+            mes: fechamentoMes
+              ? montarFechamento(metasDaPessoa, "mes", diasUteisMes, linha, cotacoesDaPessoa, feitasDaPessoa)
+              : [],
+          },
         },
       ];
     });
@@ -467,7 +579,19 @@ export async function GET(req: NextRequest) {
     };
 
     return NextResponse.json(
-      { gerado_em: agora.toISOString(), data, alertas, equipe, pessoas },
+      {
+        gerado_em: agora.toISOString(),
+        data,
+        alertas,
+        fechamento: {
+          semana: fechamentoSemana,
+          mes: fechamentoMes,
+          semana_label: semana.label,
+          dias_uteis_mes: diasUteisMes,
+        },
+        equipe,
+        pessoas,
+      },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {

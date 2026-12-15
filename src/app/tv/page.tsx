@@ -5,7 +5,8 @@
 //
 // - Lê ?token= da URL e consulta /api/tv/placar a cada 45 s.
 // - Watchdog: 3 min sem um fetch bem-sucedido => location.reload().
-// - Cenas de 25 s em loop: Equipe -> uma pessoa por cena -> Destaque. Não há
+// - Cenas de 25 s em loop: Equipe -> [Fechamento da semana (último dia útil)] -> [Fechamento
+//   do mês (último dia útil)] -> uma pessoa por cena -> Destaque. Não há
 //   avanço manual: ninguém opera a TV.
 // - Erro de rede nunca limpa a tela: mantém o último dado bom e acende um
 //   ponto discreto de "reconectando".
@@ -36,12 +37,22 @@ interface Indicador {
   percentual_ritmo: number | null
 }
 
+// Acumulado do período contra a meta derivada (diária x 5, ou x dias úteis do mês).
+interface ItemFechamento {
+  chave: string
+  rotulo: string
+  unidade?: Unidade | null
+  realizado: number
+  meta: number
+}
+
 interface Pessoa {
   id: string
   nome: string
   setor: string
   percentual_geral: number | null
   indicadores: Indicador[]
+  fechamento?: { semana: ItemFechamento[]; mes: ItemFechamento[] }
 }
 
 interface Faturamento {
@@ -58,6 +69,8 @@ interface Placar {
   gerado_em: string
   data: string
   alertas?: { cotacoes_urgentes: number; urgente_mais_antiga: string | null } | null
+  // Último dia útil da semana (semana) e do mês (mes): liga as cenas de fechamento.
+  fechamento?: { semana: boolean; mes: boolean; semana_label: string; dias_uteis_mes: number } | null
   equipe: {
     percentual_dia: number
     percentual_mes: number
@@ -66,6 +79,12 @@ interface Placar {
   }
   pessoas: Pessoa[]
 }
+
+type CenaTv =
+  | { tipo: 'equipe' }
+  | { tipo: 'fech'; periodo: 'semana' | 'mes' }
+  | { tipo: 'pessoa'; pessoa: Pessoa }
+  | { tipo: 'destaque' }
 
 const INTERVALO_FETCH_MS = 45_000
 const TIMEOUT_FETCH_MS = 20_000
@@ -146,7 +165,7 @@ function brl(v: number): string {
 }
 
 // A rota envia 'unidade'; sem ela cai no que já se sabe pela chave.
-function unidadeDe(ind: Indicador): Unidade {
+function unidadeDe(ind: Pick<Indicador, 'chave' | 'unidade'>): Unidade {
   if (ind.unidade) return ind.unidade
   if (ind.chave === 'faturamento') return 'moeda'
   if (ind.chave === 'conversao' || ind.chave === 'cotacoes_prazo') return 'percentual'
@@ -497,6 +516,66 @@ function CenaEquipe({ placar, ativa, topo }: { placar: Placar; ativa: boolean; t
   )
 }
 
+// Fechamento da semana/mês: uma linha por pessoa, uma barra por indicador, com o
+// acumulado contra a meta derivada. Mesma escala de cores (sem vermelho).
+function CenaFechamento({
+  titulo,
+  subtitulo,
+  pessoas,
+  periodo,
+  ativa,
+  topo,
+}: {
+  titulo: string
+  subtitulo: string
+  pessoas: Pessoa[]
+  periodo: 'semana' | 'mes'
+  ativa: boolean
+  topo: number
+}) {
+  const entrou = useEntrou(ativa)
+  const linhas = pessoas.flatMap((p) => {
+    const itens = p.fechamento?.[periodo] ?? []
+    return itens.length > 0 ? [{ p, itens }] : []
+  })
+  return (
+    <div className={`tt-cena${ativa ? ' on' : ''}`} style={{ top: topo }}>
+      <div className="tt-fech">
+        <div className="tt-eq-tit">{titulo}</div>
+        <div className="tt-fech-sub">{subtitulo}</div>
+        <div className="tt-fech-linhas">
+          {linhas.map(({ p, itens }) => (
+            <div key={p.id} className="tt-fech-linha">
+              <div className="tt-fech-nome">{p.nome}</div>
+              <div className="tt-fech-itens">
+                {itens.map((it) => {
+                  const u = unidadeDe(it)
+                  const pct = it.meta > 0 ? Math.min(100, (it.realizado / it.meta) * 100) : 0
+                  const cor = corDe(pct)
+                  return (
+                    <div key={it.chave} className="tt-fech-item">
+                      <div className="tt-fech-rot">{it.rotulo}</div>
+                      <div className="tt-fech-num" style={{ color: cor }}>
+                        {fmt(it.realizado, u)} <span>/ {fmt(it.meta, u)}</span>
+                      </div>
+                      <div className="tt-fech-barra">
+                        <div
+                          className="tt-fech-fill"
+                          style={{ width: entrou ? `${pct}%` : 0, background: `linear-gradient(90deg,${cor},${cor}BB)` }}
+                        />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function CenaDestaque({ destaque, ativa, topo }: { destaque: Destaque; ativa: boolean; topo: number }) {
   return (
     <div className={`tt-cena${ativa ? ' on' : ''}`} style={{ top: topo }}>
@@ -598,7 +677,17 @@ export default function TvPage() {
 
   const pessoas = placar?.pessoas ?? []
   const destaque = destaqueDe(pessoas)
-  const total = 1 + pessoas.length + (destaque ? 1 : 0)
+  // Ordem do ciclo: Equipe, fechamento da semana, fechamento do mês (por último
+  // se coincidirem), uma cena por pessoa, Destaque.
+  const temFech = (p: 'semana' | 'mes') => pessoas.some((x) => (x.fechamento?.[p].length ?? 0) > 0)
+  const cenas: CenaTv[] = [
+    { tipo: 'equipe' },
+    ...(placar?.fechamento?.semana && temFech('semana') ? [{ tipo: 'fech', periodo: 'semana' } as CenaTv] : []),
+    ...(placar?.fechamento?.mes && temFech('mes') ? [{ tipo: 'fech', periodo: 'mes' } as CenaTv] : []),
+    ...pessoas.map((p): CenaTv => ({ tipo: 'pessoa', pessoa: p })),
+    ...(destaque ? [{ tipo: 'destaque' } as CenaTv] : []),
+  ]
+  const total = cenas.length
   const indice = cena < total ? cena : 0
   const urgentes = placar?.alertas?.cotacoes_urgentes ?? 0
   const topoCena = urgentes > 0 ? 170 : 112
@@ -621,7 +710,8 @@ export default function TvPage() {
     return () => clearInterval(id)
   }, [carregado])
 
-  const pessoaAtual = indice > 0 ? pessoas[indice - 1] : undefined
+  const cenaAtual = cenas[indice]
+  const pessoaAtual = cenaAtual?.tipo === 'pessoa' ? cenaAtual.pessoa : undefined
   const bateuAtual = pessoaAtual ? pessoaAtual.indicadores.some(bateuMeta) : false
 
   return (
@@ -657,19 +747,46 @@ export default function TvPage() {
             )}
 
             <div className={urgentes > 0 ? 'tt-apertada' : undefined}>
-              <CenaEquipe placar={placar} ativa={indice === 0} topo={topoCena} />
-              {pessoas.map((p, i) => (
-                <CenaPessoa
-                  key={p.id}
-                  pessoa={p}
-                  ativa={indice === i + 1}
-                  volta={volta}
-                  hora={Number(relogio.hora.slice(0, 2))}
-                  urgentes={urgentes}
-                  topo={topoCena}
-                />
-              ))}
-              {destaque && <CenaDestaque destaque={destaque} ativa={indice === pessoas.length + 1} topo={topoCena} />}
+              {cenas.map((c, k) => {
+                const ativa = indice === k
+                if (c.tipo === 'equipe') return <CenaEquipe key="equipe" placar={placar} ativa={ativa} topo={topoCena} />
+                if (c.tipo === 'fech') {
+                  const semana = c.periodo === 'semana'
+                  const [ano, mesNum] = placar.data.split('-').map(Number)
+                  const nomeMes = new Date(Date.UTC(ano, mesNum - 1, 1)).toLocaleDateString('pt-BR', {
+                    month: 'long',
+                    timeZone: 'UTC',
+                  })
+                  return (
+                    <CenaFechamento
+                      key={`fech-${c.periodo}`}
+                      titulo={semana ? 'Fechamento da semana' : 'Fechamento do mês'}
+                      subtitulo={
+                        semana
+                          ? `${placar.fechamento?.semana_label ?? ''} · meta diária × 5`
+                          : `${nomeMes} · meta diária × ${placar.fechamento?.dias_uteis_mes ?? ''} dias úteis`
+                      }
+                      pessoas={pessoas}
+                      periodo={c.periodo}
+                      ativa={ativa}
+                      topo={topoCena}
+                    />
+                  )
+                }
+                if (c.tipo === 'pessoa')
+                  return (
+                    <CenaPessoa
+                      key={c.pessoa.id}
+                      pessoa={c.pessoa}
+                      ativa={ativa}
+                      volta={volta}
+                      hora={Number(relogio.hora.slice(0, 2))}
+                      urgentes={urgentes}
+                      topo={topoCena}
+                    />
+                  )
+                return destaque ? <CenaDestaque key="destaque" destaque={destaque} ativa={ativa} topo={topoCena} /> : null
+              })}
             </div>
 
             <Confete key={n} ligado={bateuAtual} />
@@ -813,6 +930,20 @@ const CSS = `
 .tt-eqmeta{font-size:38px;color:#AEB7C2;margin-top:18px;font-weight:600}
 .tt-eqper{font-size:24px;color:#6B7684;margin-top:10px;letter-spacing:3px}
 .tt-eqpc{font-size:64px;font-weight:900;margin-top:28px}
+
+.tt-fech{height:100%;display:flex;flex-direction:column;padding-bottom:24px}
+.tt-fech-sub{font-size:24px;color:#9AA4B0;text-align:center;margin-top:10px;letter-spacing:2px}
+.tt-fech-linhas{flex:1;min-height:0;display:flex;flex-direction:column;gap:14px;margin-top:24px}
+.tt-fech-linha{flex:1;min-height:0;display:flex;align-items:center;gap:32px;padding:0 36px;
+  background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);border-radius:18px}
+.tt-fech-nome{width:320px;flex:none;font-size:32px;font-weight:800;line-height:1.1}
+.tt-fech-itens{flex:1;min-width:0;display:flex;gap:28px}
+.tt-fech-item{flex:1;min-width:0}
+.tt-fech-rot{font-size:18px;color:#9AA4B0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tt-fech-num{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tt-fech-num span{font-size:20px;color:#6B7684;font-weight:600}
+.tt-fech-barra{height:14px;border-radius:7px;background:rgba(255,255,255,.07);margin-top:8px;overflow:hidden}
+.tt-fech-fill{height:100%;border-radius:7px;width:0;transition:width 1.3s cubic-bezier(.2,.8,.2,1)}
 
 .tt-dest{text-align:center;padding-top:40px}
 .tt-trofeu{font-size:90px;animation:tt-flutua 2.6s ease-in-out infinite}
