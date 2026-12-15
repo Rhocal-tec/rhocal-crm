@@ -36,7 +36,7 @@ export function TarefaModal({
   const [descricao, setDescricao] = useState('')
   const [responsavel, setResponsavel] = useState('')
   const [dataPrevista, setDataPrevista] = useState('')
-  const [tipo, setTipo] = useState('')
+  const [tipo, setTipo] = useState('Ligação')
   const [notificarEm, setNotificarEm] = useState('nao_notificar')
   const [importante, setImportante] = useState(false)
   const [urgente, setUrgente] = useState(false)

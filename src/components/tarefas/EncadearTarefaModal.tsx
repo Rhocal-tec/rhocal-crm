@@ -5,6 +5,7 @@ import type { PostgrestError } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/client'
 import { useAuth } from '@/contexts/AuthContext'
 import { Modal } from '@/components/ui/Modal'
+import { TipoTarefaSelect } from '@/components/tarefas/TipoTarefaSelect'
 import { sincronizarTarefaComOmie } from '@/lib/tarefas/sincronizar'
 import type { Database } from '@/types/database'
 
@@ -50,6 +51,7 @@ export function EncadearTarefaModal({
   const [supabase] = useState(() => createClient())
   const [descricao, setDescricao] = useState('')
   const [dataPrevista, setDataPrevista] = useState(dataSugerida())
+  const [tipo, setTipo] = useState('Ligação')
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
 
@@ -57,6 +59,7 @@ export function EncadearTarefaModal({
     if (tarefaConcluida) {
       setDescricao('')
       setDataPrevista(dataSugerida())
+      setTipo('Ligação')
       setErro(null)
     }
   }, [tarefaConcluida])
@@ -82,6 +85,7 @@ export function EncadearTarefaModal({
         descricao: descricao.trim(),
         responsavel: tarefaConcluida.responsavel ?? user?.id ?? null,
         data_prevista: dataPrevista || null,
+        tipo: tipo || null,
         // Copia os dados de contato da tarefa original (fase 0022/0028) —
         // sem isso, uma tarefa solta (sem oportunidade_id/pedido_id) perdia
         // toda identificação de qual cliente/lead a próxima tarefa era sobre.
@@ -160,6 +164,11 @@ export function EncadearTarefaModal({
             className="input-field mt-1 w-full rounded-md px-3 py-2 text-sm"
             disabled={salvando}
           />
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-primary/80">Tipo</label>
+          <TipoTarefaSelect value={tipo} onChange={setTipo} disabled={salvando} />
         </div>
 
         {erro && (
