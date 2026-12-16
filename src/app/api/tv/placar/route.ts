@@ -496,7 +496,7 @@ export async function GET(req: NextRequest) {
     const metaFat = metasFat.find((m) => m.periodo === "semana") ?? metasFat[0];
     if (metaFat) {
       try {
-        const fat = await supabase.rpc("fn_tt_faturamento_periodo", {
+        const fat = await supabase.rpc("fn_tt_faturamento_nf", {
           p_empresa_id: empresaId,
           p_inicio: semana.inicioISO,
           p_fim: semana.fimISO,
