@@ -193,23 +193,6 @@ const FRASES: Record<Nivel, string[]> = {
   zero: ['Dia novo, placar zerado.', 'Bora começar.', 'A primeira é a mais importante.'],
 }
 
-// TODO: vir do banco
-const FORCAS: [string, string][] = [
-  ['Ana Nascimento', 'Recorde: 16 orçamentos num dia'],
-  ['Joyce da Hora', 'Melhor conversão da casa'],
-  ['Laís Cristina', '241 atendimentos em 30 dias'],
-  ['Alexsandro da Hora', 'Metade das cotações em 18 min'],
-]
-
-function semAcento(t: string): string {
-  return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
-}
-
-function forcaDe(nome: string): string | null {
-  const n = semAcento(nome)
-  return FORCAS.find(([quem]) => n.startsWith(semAcento(quem)))?.[1] ?? null
-}
-
 function textoUrgentes(n: number): string {
   return n === 1 ? '1 COTAÇÃO URGENTE NÃO EFETUADA' : `${n} COTAÇÕES URGENTES NÃO EFETUADAS`
 }
@@ -465,7 +448,6 @@ function CenaPessoa({
 }) {
   const entrou = useEntrou(ativa)
   const geral = pessoa.percentual_geral
-  const forca = forcaDe(pessoa.nome)
   const frase = frasePessoa(pessoa, hora, volta)
   const parabens = parabensDe(pessoa)
   const painelCotacoes = pessoa.cotacoes_painel ?? null
@@ -476,10 +458,9 @@ function CenaPessoa({
       <div style={{ position: 'relative' }}>
         <div className="tt-nome">{pessoa.nome}</div>
         <div className="tt-papel">{rotuloSetor(pessoa)}</div>
-        {(parabens || forca) && (
+        {parabens && (
           <div className="tt-selos">
-            {parabens && <div className="tt-parabens">{parabens}</div>}
-            {forca && <div className="tt-forca">★ {forca}</div>}
+            <div className="tt-parabens">{parabens}</div>
           </div>
         )}
         {alerta && (
@@ -1095,8 +1076,6 @@ const CSS = `
 .tt-parabens{background:#22C55E;color:#04230F;border-radius:12px;padding:2px 22px;font-size:28px;font-weight:900;
   white-space:nowrap}
 .tt-cena.on .tt-parabens{animation:tt-bate .9s ease-out}
-.tt-forca{display:inline-flex;align-items:center;gap:10px;background:rgba(34,197,94,.14);
-  border:1px solid rgba(34,197,94,.4);border-radius:999px;padding:8px 20px;font-size:19px;font-weight:700;color:#86EFAC}
 .tt-alerta{position:absolute;top:0;left:930px;width:480px;display:flex;align-items:center;gap:24px;
   padding:18px 28px;border-radius:18px;background:#F05A28;color:#160803;box-shadow:0 0 56px rgba(240,90,40,.55)}
 .tt-alerta-n{font-size:104px;font-weight:900;line-height:.9;font-variant-numeric:tabular-nums}
