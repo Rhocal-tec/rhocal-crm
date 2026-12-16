@@ -37,6 +37,10 @@ const FUSO = "America/Sao_Paulo";
 const INICIO_EXPEDIENTE_MIN = 8 * 60;
 const FIM_EXPEDIENTE_MIN = 18 * 60;
 const CONVERSAO_BASE_MINIMA = 15;
+// Recesso 2026: a empresa fecha em 18/12 e volta em 04/01/2027.
+// Vazio = sem override. Só vale para o mês da própria data.
+const ULTIMO_DIA_UTIL_DO_MES: string = "2026-12-18";
+const BOAS_FESTAS_EM: string = "2026-12-18";
 const DIAS_UTEIS_SEMANA = 5;
 // Indicadores cuja meta é mensal por natureza: não derivam fechamento.
 const METAS_MENSAIS: Chave[] = ["conversao", "cotacoes_prazo"];
@@ -402,9 +406,18 @@ export async function GET(req: NextRequest) {
     const semana = semanaDe(data, minutos, diaUtil);
 
     // Cenas de fechamento: último dia útil da semana e último dia útil do mês.
-    const diasUteisMes = contarDiasUteis(ano, mes);
+    const mesAtual = `${ano}-${String(mes).padStart(2, "0")}`;
+    const overrideEsteMes = ULTIMO_DIA_UTIL_DO_MES !== "" && ULTIMO_DIA_UTIL_DO_MES.startsWith(mesAtual);
     const fechamentoSemana = ultimoDiaUtilDaSemana(data, semana.fimISO);
-    const fechamentoMes = diaUtil && contarDiasUteis(ano, mes, diaHoje) === diasUteisMes;
+    // Com override, o mês "termina" na data configurada: tanto a flag de
+    // fechamento quanto a contagem de dias úteis (base da meta mensal derivada)
+    // param nela. Sem override, vale a regra normal do calendário.
+    const diasUteisMes = overrideEsteMes
+      ? contarDiasUteis(ano, mes, Number(ULTIMO_DIA_UTIL_DO_MES.slice(8, 10)))
+      : contarDiasUteis(ano, mes);
+    const fechamentoMes = overrideEsteMes
+      ? data === ULTIMO_DIA_UTIL_DO_MES
+      : diaUtil && contarDiasUteis(ano, mes, diaHoje) === diasUteisMes;
 
     // Chamada nova: erro aqui nunca derruba a rota (devolve null naquela parte).
     const urgentesPromessa = Promise.resolve(
@@ -416,7 +429,13 @@ export async function GET(req: NextRequest) {
       supabase.rpc("fn_tt_cotacoes_contagem", { p_empresa_id: empresaId, p_data: data })
     ).catch((e: unknown) => ({ data: null, error: e as { message?: string } }));
 
-    const [placar, cotacoes, metas, urgentes, feitas] = await Promise.all([
+    // Idem: fila de cotações pendentes (pedidos em ORÇAMENTO/EM COTAÇÃO). Se a função
+    // não existir, a fila some do painel, sem derrubar a rota.
+    const pendentesPromessa = Promise.resolve(
+      supabase.rpc("fn_tt_cotacoes_pendentes", { p_empresa_id: empresaId })
+    ).catch((e: unknown) => ({ data: null, error: e as { message?: string } }));
+
+    const [placar, cotacoes, metas, urgentes, feitas, pendentes] = await Promise.all([
       supabase.rpc("fn_tt_placar_dia", { p_empresa_id: empresaId, p_data: data }),
       supabase.rpc("fn_tt_cotacoes_prazo", { p_empresa_id: empresaId, p_ano: ano, p_mes: mes }),
       supabase
@@ -427,6 +446,7 @@ export async function GET(req: NextRequest) {
         .eq("mes", mes),
       urgentesPromessa,
       feitasPromessa,
+      pendentesPromessa,
     ]);
 
     // supabase-js não lança em erro de consulta: sem isso a TV mostraria zeros.
@@ -443,6 +463,9 @@ export async function GET(req: NextRequest) {
       ((feitas.data ?? []) as LinhaCotacoesFeitas[]).map((c) => [c.funcionario_id, c])
     );
     const listaMetas = (metas.data ?? []) as Meta[];
+    if (pendentes.error) {
+      console.warn("[tv/placar] fn_tt_cotacoes_pendentes:", pendentes.error.message ?? pendentes.error);
+    }
 
     // Alertas: cotações urgentes pendentes.
     let alertas: { cotacoes_urgentes: number; urgente_mais_antiga: string | null } | null = null;
@@ -544,6 +567,11 @@ export async function GET(req: NextRequest) {
       const metasDaPessoa = listaMetas.filter((m) => m.funcionario_id === linha.funcionario_id);
       const cotacoesDaPessoa = cotacoesPorId.get(linha.funcionario_id);
       const feitasDaPessoa = feitasPorId.get(linha.funcionario_id);
+      // A pessoa das cotações é a que tem meta de cotacoes_prazo (não pelo nome).
+      // O bloco é de números puros e independe de meta de quantidade.
+      const temCotacoesPrazo = metasDaPessoa.some(
+        (m) => m.indicador === "cotacoes_prazo" && Number(m.valor_meta) > 0
+      );
       return [
         {
           id: linha.funcionario_id,
@@ -551,6 +579,14 @@ export async function GET(req: NextRequest) {
           setor: linha.setor,
           percentual_geral: media(indicadores.map((i) => i.percentual)),
           indicadores,
+          cotacoes_painel: temCotacoesPrazo
+            ? {
+                feitas_dia: Number(feitasDaPessoa?.dia ?? 0),
+                feitas_semana: feitasDaPessoa?.semana === undefined ? null : Number(feitasDaPessoa.semana),
+                feitas_mes: Number(feitasDaPessoa?.mes ?? 0),
+                pendentes: pendentes.error ? null : Number(pendentes.data ?? 0),
+              }
+            : null,
           fechamento: {
             semana: fechamentoSemana
               ? montarFechamento(metasDaPessoa, "semana", DIAS_UTEIS_SEMANA, linha, cotacoesDaPessoa, feitasDaPessoa)
@@ -589,6 +625,7 @@ export async function GET(req: NextRequest) {
           semana_label: semana.label,
           dias_uteis_mes: diasUteisMes,
         },
+        boas_festas: BOAS_FESTAS_EM !== "" && data === BOAS_FESTAS_EM,
         equipe,
         pessoas,
       },

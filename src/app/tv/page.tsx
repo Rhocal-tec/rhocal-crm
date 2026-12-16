@@ -53,6 +53,13 @@ interface Pessoa {
   percentual_geral: number | null
   indicadores: Indicador[]
   fechamento?: { semana: ItemFechamento[]; mes: ItemFechamento[] }
+  // Números puros de cotações (sem meta, sem barra) — só para quem tem cotacoes_prazo.
+  cotacoes_painel?: {
+    feitas_dia: number
+    feitas_semana: number | null
+    feitas_mes: number
+    pendentes: number | null
+  } | null
 }
 
 interface Faturamento {
@@ -71,6 +78,8 @@ interface Placar {
   alertas?: { cotacoes_urgentes: number; urgente_mais_antiga: string | null } | null
   // Último dia útil da semana (semana) e do mês (mes): liga as cenas de fechamento.
   fechamento?: { semana: boolean; mes: boolean; semana_label: string; dias_uteis_mes: number } | null
+  // Recesso: liga a cena de boas festas no último dia de trabalho do ano.
+  boas_festas?: boolean
   equipe: {
     percentual_dia: number
     percentual_mes: number
@@ -85,6 +94,7 @@ type CenaTv =
   | { tipo: 'fech'; periodo: 'semana' | 'mes' }
   | { tipo: 'pessoa'; pessoa: Pessoa }
   | { tipo: 'destaque' }
+  | { tipo: 'boasfestas' }
 
 // Tela de abertura: só na primeira carga do dia (localStorage tt_abertura_em).
 // Fica no mínimo ABERTURA_MS e, se o primeiro fetch demorar mais, continua até os
@@ -469,7 +479,9 @@ function CenaPessoa({
   const geral = pessoa.percentual_geral
   const forca = forcaDe(pessoa.nome)
   const frase = frasePessoa(pessoa, hora, volta)
-  const alerta = urgentes > 0 && semAcento(pessoa.nome).startsWith('alexsandro')
+  const painelCotacoes = pessoa.cotacoes_painel ?? null
+  // A faixa de urgentes vai para quem cuida das cotações, não para um nome fixo.
+  const alerta = urgentes > 0 && painelCotacoes !== null
   return (
     <div className={`tt-cena${ativa ? ' on' : ''}`} style={{ top: topo }}>
       <div style={{ position: 'relative' }}>
@@ -491,6 +503,32 @@ function CenaPessoa({
           <div className="tt-geral-l">da meta</div>
         </div>
       </div>
+      {painelCotacoes && (
+        <div className="tt-cp">
+          <div className="tt-cp-tit">Cotações feitas</div>
+          <div className="tt-cp-nums">
+            <div className="tt-cp-n">
+              <b>{painelCotacoes.feitas_dia.toLocaleString('pt-BR')}</b>
+              <span>hoje</span>
+            </div>
+            {painelCotacoes.feitas_semana !== null && (
+              <div className="tt-cp-n">
+                <b>{painelCotacoes.feitas_semana.toLocaleString('pt-BR')}</b>
+                <span>semana</span>
+              </div>
+            )}
+            <div className="tt-cp-n">
+              <b>{painelCotacoes.feitas_mes.toLocaleString('pt-BR')}</b>
+              <span>mês</span>
+            </div>
+          </div>
+          {painelCotacoes.pendentes !== null && (
+            <div className="tt-cp-fila">
+              Na fila: <b>{painelCotacoes.pendentes.toLocaleString('pt-BR')}</b>
+            </div>
+          )}
+        </div>
+      )}
       <div className={`tt-cards${pessoa.indicadores.length >= 4 ? ' duas' : ''}`}>
         {pessoa.indicadores.map((ind) => (
           <CardIndicador key={`${ind.chave}-${ind.periodo}`} ind={ind} ativa={ativa} entrou={entrou} />
@@ -614,6 +652,36 @@ function CenaFechamento({
               </div>
             </div>
           ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// Cena de boas festas (recesso): mesma identidade da abertura.
+function CenaBoasFestas({ ativa, topo }: { ativa: boolean; topo: number }) {
+  const [logoOk, setLogoOk] = useState(true)
+  const [mascoteOk, setMascoteOk] = useState(true)
+  return (
+    <div className={`tt-cena${ativa ? ' on' : ''}`} style={{ top: topo }}>
+      <div className="tt-bf">
+        {mascoteOk && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img className="tt-bf-masc" src="/mascote.png" alt="" onError={() => setMascoteOk(false)} />
+        )}
+        <div className="tt-bf-texto">
+          {logoOk && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className="tt-bf-logo" src="/rhocal-logo.png" alt="" onError={() => setLogoOk(false)} />
+          )}
+          <div className="tt-bf-tit">BOAS FESTAS!</div>
+          <div className="tt-bf-reg" />
+          <div className="tt-bf-obrigado">Obrigado por cada remada em 2026.</div>
+          <div className="tt-bf-linha">Que 2027 venha com saúde, união e muitas vitórias.</div>
+          <div className="tt-bf-volta">Nos vemos dia 04/01.</div>
+          <div className="tt-bf-vers">
+            “O Senhor te abençoe e te guarde.” <b>Números 6:24</b>
+          </div>
         </div>
       </div>
     </div>
@@ -803,12 +871,13 @@ export default function TvPage() {
     ...(placar?.fechamento?.mes && temFech('mes') ? [{ tipo: 'fech', periodo: 'mes' } as CenaTv] : []),
     ...pessoas.map((p): CenaTv => ({ tipo: 'pessoa', pessoa: p })),
     ...(destaque ? [{ tipo: 'destaque' } as CenaTv] : []),
+    ...(placar?.boas_festas ? [{ tipo: 'boasfestas' } as CenaTv] : []),
   ]
   const total = cenas.length
   const indice = cena < total ? cena : 0
   const urgentes = placar?.alertas?.cotacoes_urgentes ?? 0
   const topoCena = urgentes > 0 ? 170 : 112
-  // A abertura só cede quando os 10 s passaram E os dados chegaram.
+  // A abertura só cede quando os ABERTURA_MS (60 s) passaram E os dados chegaram.
   const comAbertura = abertura.modo === 'mostrar'
   const pronto = abertura.modo !== 'decidindo' && (!comAbertura || minimoCumprido) && placar !== null
 
@@ -924,6 +993,7 @@ export default function TvPage() {
                       topo={topoCena}
                     />
                   )
+                if (c.tipo === 'boasfestas') return <CenaBoasFestas key="boasfestas" ativa={ativa} topo={topoCena} />
                 return destaque ? <CenaDestaque key="destaque" destaque={destaque} ativa={ativa} topo={topoCena} /> : null
               })}
             </div>
@@ -1125,6 +1195,32 @@ const CSS = `
 .tt-dest-q{font-size:104px;font-weight:900;letter-spacing:-4px;margin-top:18px}
 .tt-dest-o{font-size:46px;font-weight:700;color:#A3E635;margin-top:14px}
 .tt-dest-p{font-size:26px;color:#6B7684;margin-top:24px}
+
+.tt-cp{margin-top:26px;padding:20px 30px 22px;border-radius:18px;background:rgba(255,255,255,.04);
+  border:1px solid rgba(255,255,255,.07)}
+.tt-cp-tit{font-size:16px;letter-spacing:5px;color:#6B7684;text-transform:uppercase}
+.tt-cp-nums{display:flex;gap:70px;margin-top:8px}
+.tt-cp-n{display:flex;flex-direction:column}
+.tt-cp-n b{font-size:76px;font-weight:900;line-height:1;color:#F5F7FA;font-variant-numeric:tabular-nums}
+.tt-cp-n span{font-size:18px;letter-spacing:3px;color:#6B7684;text-transform:uppercase;margin-top:4px}
+.tt-cp-fila{font-size:30px;font-weight:600;color:#9AA4B0;margin-top:14px}
+.tt-cp-fila b{color:#F5F7FA;font-weight:800}
+
+.tt-bf{height:100%;display:flex;align-items:center;justify-content:center;gap:90px;padding-bottom:40px}
+.tt-bf-masc{height:520px;display:block;filter:drop-shadow(0 0 40px rgba(240,90,40,.25))}
+.tt-bf-texto{max-width:1000px}
+.tt-bf-logo{width:110px;height:110px;border-radius:20px;display:block;margin-bottom:26px;
+  box-shadow:0 0 70px rgba(240,90,40,.5)}
+.tt-bf-tit{font-size:150px;font-weight:900;letter-spacing:-4px;line-height:1;
+  background:linear-gradient(100deg,#FFFFFF 20%,#F05A28 50%,#FFFFFF 80%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+  background-size:220% 100%;animation:tt-brilhaT 4.5s ease-in-out infinite}
+.tt-bf-reg{width:160px;height:6px;border-radius:3px;background:#F05A28;margin-top:30px}
+.tt-bf-obrigado{font-size:54px;font-weight:800;margin-top:34px;color:#F5F7FA}
+.tt-bf-linha{font-size:36px;color:#D7DEE6;margin-top:18px;font-weight:500}
+.tt-bf-volta{font-size:26px;color:#9AA4B0;margin-top:22px;letter-spacing:2px}
+.tt-bf-vers{font-size:30px;font-style:italic;color:#D7DEE6;margin-top:34px}
+.tt-bf-vers b{font-style:normal;font-size:20px;letter-spacing:4px;color:#F05A28;font-weight:800;margin-left:12px}
 
 .tt-prog{position:absolute;left:0;right:0;bottom:0;height:5px;background:rgba(255,255,255,.06)}
 .tt-prog i{display:block;height:100%;background:#F05A28;width:0}
