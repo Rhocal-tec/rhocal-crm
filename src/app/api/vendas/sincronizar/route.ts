@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
+import { createClient as createServiceClient, type SupabaseClient } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/server'
 import { chamarOmie, obterCredenciaisOmiePorSlug, type CredenciaisOmie } from '@/lib/omie/chamar-omie'
-import type { Json } from '@/types/database'
+import type { Database, Json } from '@/types/database'
 import { estruturaExemplo, lerItens, lerNota, lista, num, obj, type Obj } from '@/lib/vendas/notas-omie'
 
 // Importa do Omie para o CRM (relatório de Vendas), uma empresa por chamada:
@@ -10,7 +11,8 @@ import { estruturaExemplo, lerItens, lerNota, lista, num, obj, type Obj } from '
 //   referencia = 'produtos' -> cadastro completo de produtos (nCodProd -> código).
 //                             O mesmo produto tem nCodProd diferente na RHOCAL e na
 //                             MATSEG, mas o mesmo código: é isso que cruza as empresas.
-// Só leitura no Omie. Só gestor. Reimportar atualiza as mesmas linhas.
+// Só leitura no Omie. Reimportar atualiza as mesmas linhas.
+// POST: tela Vendas, só gestor. GET: Vercel Cron, só com CRON_SECRET.
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -108,6 +110,39 @@ export async function POST(request: Request) {
   const slug = typeof body.empresaSlug === 'string' ? body.empresaSlug : ''
   const referencia = typeof body.referencia === 'string' ? body.referencia : ''
 
+  return sincronizar(supabase, slug, referencia)
+}
+
+// Vercel Cron: sem usuário, por isso usa a service role.
+export async function GET(request: Request) {
+  const segredo = process.env.CRON_SECRET
+  const cabecalho = request.headers.get('authorization')
+  if (!segredo || cabecalho !== `Bearer ${segredo}`) {
+    return NextResponse.json({ erro: 'Não autorizado.' }, { status: 401 })
+  }
+
+  const params = new URL(request.url).searchParams
+  const slug = params.get('empresaSlug') ?? ''
+  if (!slug) return NextResponse.json({ erro: 'empresaSlug é obrigatório.' }, { status: 400 })
+  // Sem referência: mês atual em São Paulo (o servidor roda em UTC).
+  const referencia =
+    params.get('referencia') ||
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(new Date())
+
+  const supabase = createServiceClient<Database>(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    {
+      auth: { persistSession: false },
+      // Sem no-store o Next cacheia as leituras do supabase-js num GET.
+      global: { fetch: (input, init) => fetch(input, { ...init, cache: 'no-store' }) },
+    },
+  )
+
+  return sincronizar(supabase, slug, referencia)
+}
+
+async function sincronizar(supabase: SupabaseClient<Database>, slug: string, referencia: string): Promise<Response> {
   const { data: empresas, error: erroEmpresas } = await supabase.from('empresas').select('id, slug, cnpj')
   if (erroEmpresas) return NextResponse.json({ erro: erroEmpresas.message }, { status: 500 })
   const empresa = (empresas ?? []).find((e) => e.slug === slug)

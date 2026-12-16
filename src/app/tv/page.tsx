@@ -85,6 +85,8 @@ interface Placar {
     percentual_mes: number
     percentual_dia_ritmo: number | null
     faturamento?: Faturamento | null
+    // Frescura do faturamento (última importação do Omie). null = não consultado.
+    omie?: { ate: string | null; erro: string | null } | null
   }
   pessoas: Pessoa[]
 }
@@ -539,11 +541,34 @@ function CenaPessoa({
   )
 }
 
+// Dado com mais que isso fica em destaque: parece que a equipe vendeu menos.
+const OMIE_VELHO_MS = 3 * 60 * 60_000
+
+// Rodapé do faturamento. Com erro, a data gravada é a da tentativa que falhou,
+// então não é exibida.
+function FrescuraOmie({ omie }: { omie: NonNullable<Placar['equipe']['omie']> }) {
+  if (omie.erro) return <div className="tt-omie alerta">Omie: falha na importação</div>
+  if (!omie.ate) return <div className="tt-omie">Omie: sem importação</div>
+  const quando = new Date(omie.ate)
+  const texto = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: FUSO,
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
+    .format(quando)
+    .replace(',', '')
+  const velho = Date.now() - quando.getTime() > OMIE_VELHO_MS
+  return <div className={`tt-omie${velho ? ' alerta' : ''}`}>Omie até {texto}</div>
+}
+
 // Termômetro vertical do faturamento da semana (porte de cenaEquipe() no protótipo):
 // termômetro à esquerda, bloco de texto à direita.
 function CenaEquipe({ placar, ativa, topo }: { placar: Placar; ativa: boolean; topo: number }) {
   const entrou = useEntrou(ativa)
-  const { faturamento: f, percentual_mes } = placar.equipe
+  const { faturamento: f, percentual_mes, omie } = placar.equipe
   const pct = f && f.meta > 0 ? (f.realizado / f.meta) * 100 : 0
   const bateu = f ? pct >= 100 : percentual_mes >= 100
   const cor = f ? corDe(percentualDaCor(f.realizado, f.meta, f.esperado_agora)) : '#8A94A1'
@@ -588,6 +613,7 @@ function CenaEquipe({ placar, ativa, topo }: { placar: Placar; ativa: boolean; t
             <div className="tt-eqpc" style={{ color: cor }}>
               {Math.round(pct)}%
             </div>
+            {omie && <FrescuraOmie omie={omie} />}
           </div>
         </div>
       ) : (
@@ -1173,6 +1199,8 @@ const CSS = `
 .tt-eqmeta{font-size:38px;color:#AEB7C2;margin-top:18px;font-weight:600}
 .tt-eqper{font-size:24px;color:#6B7684;margin-top:10px;letter-spacing:3px}
 .tt-eqpc{font-size:64px;font-weight:900;margin-top:28px}
+.tt-omie{font-size:18px;color:#6B7684;margin-top:18px;letter-spacing:2px}
+.tt-omie.alerta{color:#A3E635}
 
 .tt-fech{height:100%;display:flex;flex-direction:column;padding-bottom:24px}
 .tt-fech-sub{font-size:24px;color:#9AA4B0;text-align:center;margin-top:10px;letter-spacing:2px}

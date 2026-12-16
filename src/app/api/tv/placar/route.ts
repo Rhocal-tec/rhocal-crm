@@ -435,7 +435,16 @@ export async function GET(req: NextRequest) {
       supabase.rpc("fn_tt_cotacoes_pendentes", { p_empresa_id: empresaId })
     ).catch((e: unknown) => ({ data: null, error: e as { message?: string } }));
 
-    const [placar, cotacoes, metas, urgentes, feitas, pendentes] = await Promise.all([
+    // Idem: até quando vale o faturamento (importação do Omie no mês). Parte de
+    // empresas para enxergar também a que ainda não tem importação nenhuma.
+    const omiePromessa = Promise.resolve(
+      supabase
+        .from("empresas")
+        .select("vendas_sync(sincronizado_em, erro)")
+        .eq("vendas_sync.referencia", mesAtual)
+    ).catch((e: unknown) => ({ data: null, error: e as { message?: string } }));
+
+    const [placar, cotacoes, metas, urgentes, feitas, pendentes, omieSync] = await Promise.all([
       supabase.rpc("fn_tt_placar_dia", { p_empresa_id: empresaId, p_data: data }),
       supabase.rpc("fn_tt_cotacoes_prazo", { p_empresa_id: empresaId, p_ano: ano, p_mes: mes }),
       supabase
@@ -447,6 +456,7 @@ export async function GET(req: NextRequest) {
       urgentesPromessa,
       feitasPromessa,
       pendentesPromessa,
+      omiePromessa,
     ]);
 
     // supabase-js não lança em erro de consulta: sem isso a TV mostraria zeros.
@@ -496,8 +506,8 @@ export async function GET(req: NextRequest) {
     const metaFat = metasFat.find((m) => m.periodo === "semana") ?? metasFat[0];
     if (metaFat) {
       try {
-        const fat = await supabase.rpc("fn_tt_faturamento_nf", {
-          p_empresa_id: empresaId,
+        // Faturamento do grupo (MATSEG + RHOCAL), como a tela Vendas em "Todas".
+        const fat = await supabase.rpc("fn_tt_faturamento_nf_grupo", {
           p_inicio: semana.inicioISO,
           p_fim: semana.fimISO,
         });
@@ -516,7 +526,7 @@ export async function GET(req: NextRequest) {
           periodo_label: semana.label,
         };
       } catch (e) {
-        console.warn("[tv/placar] fn_tt_faturamento_periodo:", e instanceof Error ? e.message : e);
+        console.warn("[tv/placar] fn_tt_faturamento_nf_grupo:", e instanceof Error ? e.message : e);
       }
     }
 
@@ -603,6 +613,25 @@ export async function GET(req: NextRequest) {
       pessoas.flatMap((p) =>
         p.indicadores.filter((i) => i.periodo === periodo).map((i) => i.percentual)
       );
+    // null = a consulta falhou (diferente de "sem linha", que é ate = null).
+    if (omieSync.error) {
+      console.warn("[tv/placar] vendas_sync:", omieSync.error.message ?? omieSync.error);
+    }
+    // O faturamento soma as duas empresas: vale a importação MAIS ANTIGA, e
+    // empresa sem importação = sem data. O texto do erro fica no banco (a
+    // resposta vai para a parede).
+    const syncs = (omieSync.data ?? []) as { vendas_sync: { sincronizado_em: string; erro: string | null }[] }[];
+    const datas = syncs.flatMap((e) => e.vendas_sync.map((s) => s.sincronizado_em));
+    const omie = omieSync.error
+      ? null
+      : {
+          ate:
+            datas.length > 0 && syncs.every((e) => e.vendas_sync.length > 0)
+              ? datas.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a))
+              : null,
+          erro: syncs.some((e) => e.vendas_sync.some((s) => s.erro)) ? "falha na importação" : null,
+        };
+
     const equipe = {
       percentual_dia: media(percentuaisDe("dia")) ?? 0,
       percentual_mes: media(percentuaisDe("mes")) ?? 0,
@@ -612,6 +641,7 @@ export async function GET(req: NextRequest) {
         )
       ),
       faturamento,
+      omie,
     };
 
     return NextResponse.json(
