@@ -144,7 +144,7 @@ const ROTULOS: Record<Chave, string> = {
   cotacoes_prazo: "Cotações no prazo",
   cotacoes_feitas: "Cotações feitas",
   oportunidades: "Oportunidades",
-  atendimentos_cs: "Atendimentos",
+  atendimentos_cs: "Contatos",
   ligacoes: "Ligações",
   outras_tarefas: "Outras tarefas",
   faturamento: "Faturamento",
