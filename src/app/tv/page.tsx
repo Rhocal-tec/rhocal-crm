@@ -6,8 +6,9 @@
 // - Lê ?token= da URL e consulta /api/tv/placar a cada 45 s.
 // - Watchdog: 3 min sem um fetch bem-sucedido => location.reload().
 // - Cenas de 25 s em loop: Equipe -> [Fechamento da semana (último dia útil)] -> [Fechamento
-//   do mês (último dia útil)] -> uma pessoa por cena -> Destaque. Não há
-//   avanço manual: ninguém opera a TV.
+//   do mês (último dia útil)] -> uma pessoa por cena. Não há avanço manual:
+//   ninguém opera a TV.
+// - Sem ranking: cada pessoa é parabenizada na própria cena.
 // - Erro de rede nunca limpa a tela: mantém o último dado bom e acende um
 //   ponto discreto de "reconectando".
 // - O realizado é sempre branco; a cor da faixa fica na barra e no percentual.
@@ -95,7 +96,6 @@ type CenaTv =
   | { tipo: 'equipe' }
   | { tipo: 'fech'; periodo: 'semana' | 'mes' }
   | { tipo: 'pessoa'; pessoa: Pessoa }
-  | { tipo: 'destaque' }
   | { tipo: 'boasfestas' }
 
 // Tela de abertura: só na primeira carga do dia (localStorage tt_abertura_em).
@@ -271,13 +271,7 @@ function ProximoPasso({ ind }: { ind: Indicador }) {
   )
 }
 
-// ---------- destaque ----------
-
-interface Destaque {
-  nome: string
-  titulo: string
-  detalhe: string
-}
+// ---------- metas do dia ----------
 
 const bateuMeta = (i: Indicador) => i.realizado !== null && i.realizado >= i.meta
 
@@ -292,27 +286,6 @@ function percentualDoDia(p: Pessoa): number | null {
   return Math.round(valores.reduce((a, b) => a + b, 0) / valores.length)
 }
 
-// Só o que é do dia elege destaque (preferindo meta diária batida): meta de
-// semana ou de mês vem acumulada e elegeria alguém logo de manhã.
-function destaqueDe(pessoas: Pessoa[]): Destaque | null {
-  const pontuando = pessoas.flatMap((p) => {
-    const pct = percentualDoDia(p)
-    return pct !== null && pct > 0 ? [{ p, pct, batido: doDia(p).find(bateuMeta) }] : []
-  })
-  if (pontuando.length === 0) return null
-  const comMeta = pontuando.filter((c) => c.batido)
-  const { p, pct, batido } = [...(comMeta.length > 0 ? comMeta : pontuando)].sort((a, b) => b.pct - a.pct)[0]
-  if (!batido || batido.realizado === null) {
-    return { nome: p.nome, titulo: `${pct}% da meta do dia`, detalhe: 'Maior percentual da equipe hoje' }
-  }
-  const u = unidadeDe(batido)
-  return {
-    nome: p.nome,
-    titulo: `Meta batida em ${batido.rotulo}`,
-    detalhe: `${fmt(batido.realizado, u)} de ${fmt(batido.meta, u)} hoje`,
-  }
-}
-
 // As frases de horário se sobrepõem à da faixa e só valem para quem tem meta
 // diária: "última hora" não faz sentido para um indicador de semana ou de mês.
 function frasePessoa(p: Pessoa, hora: number, volta: number): string | null {
@@ -321,8 +294,21 @@ function frasePessoa(p: Pessoa, hora: number, volta: number): string | null {
   const hoje = percentualDoDia(p)
   if (hora >= 17 && hoje !== null && hoje < 100) return 'Última hora. Ainda dá.'
   if (hora < 10 && hoje === 0) return 'Dia novo, placar zerado.'
-  const lista = FRASES[nivelDe(geral)]
+  // "Meta batida" só quando todas foram batidas de fato: o percentual é
+  // arredondado e pode chegar a 100 antes disso.
+  const nivel = nivelDe(geral)
+  const lista = FRASES[nivel === 'bateu' && !p.indicadores.every(bateuMeta) ? 'quase' : nivel]
   return lista[volta % lista.length]
+}
+
+// Só metas do dia: repetir todo dia o mesmo número do mês esvazia o elogio.
+function parabensDe(p: Pessoa): string | null {
+  const batidas = doDia(p).filter(bateuMeta)
+  if (batidas.length === 0) return null
+  const nome = p.nome.trim().split(/\s+/)[0]
+  return batidas.length === 1
+    ? `Parabéns, ${nome}! Meta de ${batidas[0].rotulo} batida.`
+    : `Parabéns, ${nome}! ${batidas.length} metas batidas hoje.`
 }
 
 function rotuloSetor(p: Pessoa): string {
@@ -481,6 +467,7 @@ function CenaPessoa({
   const geral = pessoa.percentual_geral
   const forca = forcaDe(pessoa.nome)
   const frase = frasePessoa(pessoa, hora, volta)
+  const parabens = parabensDe(pessoa)
   const painelCotacoes = pessoa.cotacoes_painel ?? null
   // A faixa de urgentes vai para quem cuida das cotações, não para um nome fixo.
   const alerta = urgentes > 0 && painelCotacoes !== null
@@ -489,7 +476,12 @@ function CenaPessoa({
       <div style={{ position: 'relative' }}>
         <div className="tt-nome">{pessoa.nome}</div>
         <div className="tt-papel">{rotuloSetor(pessoa)}</div>
-        {forca && <div className="tt-forca">★ {forca}</div>}
+        {(parabens || forca) && (
+          <div className="tt-selos">
+            {parabens && <div className="tt-parabens">{parabens}</div>}
+            {forca && <div className="tt-forca">★ {forca}</div>}
+          </div>
+        )}
         {alerta && (
           <div className="tt-alerta">
             <div className="tt-alerta-n">{urgentes}</div>
@@ -714,20 +706,6 @@ function CenaBoasFestas({ ativa, topo }: { ativa: boolean; topo: number }) {
   )
 }
 
-function CenaDestaque({ destaque, ativa, topo }: { destaque: Destaque; ativa: boolean; topo: number }) {
-  return (
-    <div className={`tt-cena${ativa ? ' on' : ''}`} style={{ top: topo }}>
-      <div className="tt-dest">
-        <div className="tt-trofeu">🏆</div>
-        <div className="tt-dest-k">Destaque</div>
-        <div className="tt-dest-q">{destaque.nome}</div>
-        <div className="tt-dest-o">{destaque.titulo}</div>
-        <div className="tt-dest-p">{destaque.detalhe}</div>
-      </div>
-    </div>
-  )
-}
-
 // Data de hoje (YYYY-MM-DD) em São Paulo, independente do fuso do aparelho.
 function dataEmSaoPaulo(agora: Date): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -887,16 +865,14 @@ export default function TvPage() {
   }, [])
 
   const pessoas = placar?.pessoas ?? []
-  const destaque = destaqueDe(pessoas)
   // Ordem do ciclo: Equipe, fechamento da semana, fechamento do mês (por último
-  // se coincidirem), uma cena por pessoa, Destaque.
+  // se coincidirem), uma cena por pessoa.
   const temFech = (p: 'semana' | 'mes') => pessoas.some((x) => (x.fechamento?.[p].length ?? 0) > 0)
   const cenas: CenaTv[] = [
     { tipo: 'equipe' },
     ...(placar?.fechamento?.semana && temFech('semana') ? [{ tipo: 'fech', periodo: 'semana' } as CenaTv] : []),
     ...(placar?.fechamento?.mes && temFech('mes') ? [{ tipo: 'fech', periodo: 'mes' } as CenaTv] : []),
     ...pessoas.map((p): CenaTv => ({ tipo: 'pessoa', pessoa: p })),
-    ...(destaque ? [{ tipo: 'destaque' } as CenaTv] : []),
     ...(placar?.boas_festas ? [{ tipo: 'boasfestas' } as CenaTv] : []),
   ]
   const total = cenas.length
@@ -1019,8 +995,7 @@ export default function TvPage() {
                       topo={topoCena}
                     />
                   )
-                if (c.tipo === 'boasfestas') return <CenaBoasFestas key="boasfestas" ativa={ativa} topo={topoCena} />
-                return destaque ? <CenaDestaque key="destaque" destaque={destaque} ativa={ativa} topo={topoCena} /> : null
+                return <CenaBoasFestas key="boasfestas" ativa={ativa} topo={topoCena} />
               })}
             </div>
 
@@ -1116,7 +1091,11 @@ const CSS = `
 
 .tt-nome{font-size:84px;font-weight:900;letter-spacing:-2.5px;line-height:1;white-space:nowrap}
 .tt-papel{font-size:16px;letter-spacing:6px;color:#6B7684;text-transform:uppercase;margin-top:10px}
-.tt-forca{display:inline-flex;align-items:center;gap:10px;margin-top:16px;background:rgba(34,197,94,.14);
+.tt-selos{display:flex;align-items:center;gap:18px;margin-top:16px}
+.tt-parabens{background:#22C55E;color:#04230F;border-radius:12px;padding:2px 22px;font-size:28px;font-weight:900;
+  white-space:nowrap}
+.tt-cena.on .tt-parabens{animation:tt-bate .9s ease-out}
+.tt-forca{display:inline-flex;align-items:center;gap:10px;background:rgba(34,197,94,.14);
   border:1px solid rgba(34,197,94,.4);border-radius:999px;padding:8px 20px;font-size:19px;font-weight:700;color:#86EFAC}
 .tt-alerta{position:absolute;top:0;left:930px;width:480px;display:flex;align-items:center;gap:24px;
   padding:18px 28px;border-radius:18px;background:#F05A28;color:#160803;box-shadow:0 0 56px rgba(240,90,40,.55)}
@@ -1215,14 +1194,6 @@ const CSS = `
 .tt-fech-num span{font-size:20px;color:#6B7684;font-weight:600}
 .tt-fech-barra{height:14px;border-radius:7px;background:rgba(255,255,255,.07);margin-top:8px;overflow:hidden}
 .tt-fech-fill{height:100%;border-radius:7px;width:0;transition:width 1.3s cubic-bezier(.2,.8,.2,1)}
-
-.tt-dest{text-align:center;padding-top:40px}
-.tt-trofeu{font-size:90px;animation:tt-flutua 2.6s ease-in-out infinite}
-@keyframes tt-flutua{0%,100%{transform:translateY(0)}50%{transform:translateY(-14px)}}
-.tt-dest-k{font-size:22px;letter-spacing:10px;color:#F05A28;text-transform:uppercase}
-.tt-dest-q{font-size:104px;font-weight:900;letter-spacing:-4px;margin-top:18px}
-.tt-dest-o{font-size:46px;font-weight:700;color:#A3E635;margin-top:14px}
-.tt-dest-p{font-size:26px;color:#6B7684;margin-top:24px}
 
 .tt-cp{margin-top:26px;padding:20px 30px 22px;border-radius:18px;background:rgba(255,255,255,.04);
   border:1px solid rgba(255,255,255,.07)}
