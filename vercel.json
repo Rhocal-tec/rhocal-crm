@@ -4,6 +4,8 @@
     { "path": "/api/cron/recompra-recente",   "schedule": "0 12 * * *" },
     { "path": "/api/mobcall/sync",            "schedule": "*/15 * * * *" },
     { "path": "/api/vendas/sincronizar?empresaSlug=matseg", "schedule": "0 11-21 * * 1-5" },
-    { "path": "/api/vendas/sincronizar?empresaSlug=rhocal", "schedule": "0 11-21 * * 1-5" }
+    { "path": "/api/vendas/sincronizar?empresaSlug=rhocal", "schedule": "0 11-21 * * 1-5" },
+    { "path": "/api/vendas/sincronizar?empresaSlug=matseg&referencia=pedidos", "schedule": "30 11-21 * * 1-5" },
+    { "path": "/api/vendas/sincronizar?empresaSlug=rhocal&referencia=pedidos", "schedule": "30 11-21 * * 1-5" }
   ]
 }

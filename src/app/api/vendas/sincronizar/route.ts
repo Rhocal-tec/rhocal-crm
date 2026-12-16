@@ -11,6 +11,8 @@ import { estruturaExemplo, lerItens, lerNota, lista, num, obj, type Obj } from '
 //   referencia = 'produtos' -> cadastro completo de produtos (nCodProd -> código).
 //                             O mesmo produto tem nCodProd diferente na RHOCAL e na
 //                             MATSEG, mas o mesmo código: é isso que cruza as empresas.
+//   referencia = 'pedidos' -> pedidos de venda incluídos nos últimos 90 dias, em
+//                             qualquer etapa (orçamento e pedido são o mesmo documento)
 // Só leitura no Omie. Reimportar atualiza as mesmas linhas.
 // POST: tela Vendas, só gestor. GET: Vercel Cron, só com CRON_SECRET.
 
@@ -75,6 +77,18 @@ async function vendedoresDosPedidos(
   }
   return r
 }
+
+const DIAS_PEDIDOS = 90
+const MAX_PAGINAS_PEDIDOS = 20
+
+// dd/mm/aaaa (Omie) -> aaaa-mm-dd; qualquer outra coisa vira null.
+function dataIso(v: unknown): string | null {
+  const m = typeof v === 'string' ? v.match(/^(\d{2})\/(\d{2})\/(\d{4})$/) : null
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : null
+}
+
+const textoOuNull = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(v) : null)
+const idOuNull = (v: unknown) => (num(v) > 0 ? num(v) : null)
 
 async function nomesVendedores(cred: CredenciaisOmie): Promise<Map<number, string>> {
   const r = new Map<number, string>()
@@ -258,6 +272,72 @@ async function sincronizar(supabase: SupabaseClient<Database>, slug: string, ref
         ok: true,
         produtos: linhas.length,
         com_custo: linhas.filter((l) => l.custo_medio > 0).length,
+      })
+    }
+
+    // ===== Pedidos de venda (etapa crua: o código é configurável por conta) =====
+    if (referencia === 'pedidos') {
+      const hoje = new Date()
+      const base: Obj = {
+        registros_por_pagina: 100,
+        apenas_importado_api: 'N',
+        filtrar_apenas_inclusao: 'S',
+        filtrar_por_data_de: fmt(new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - DIAS_PEDIDOS)),
+        filtrar_por_data_ate: fmt(hoje),
+      }
+      // Por código: o upsert falha se o mesmo pedido vier duas vezes no lote.
+      const documentos = new Map<number, Obj>()
+      let totalPaginas = 1
+      for (let pagina = 1; pagina <= Math.min(totalPaginas, MAX_PAGINAS_PEDIDOS); pagina++) {
+        const r = await chamar(cred, 'produtos/pedido', 'ListarPedidos', { ...base, pagina })
+        totalPaginas = Math.max(1, num(r.total_de_paginas))
+        for (const p of lista(r.pedido_venda_produto)) {
+          const codigo = num(obj(p.cabecalho).codigo_pedido)
+          if (codigo > 0) documentos.set(codigo, p)
+        }
+      }
+
+      const linhas = Array.from(documentos, ([codigo, p]) => {
+        const cab = obj(p.cabecalho)
+        const semItens: Obj = { ...p }
+        delete semItens.det
+        const total = obj(p.total_pedido).valor_total_pedido
+        return {
+          empresa_id: empresa.id,
+          codigo_pedido: codigo,
+          numero_pedido: textoOuNull(cab.numero_pedido),
+          etapa: textoOuNull(cab.etapa),
+          codigo_cliente: idOuNull(cab.codigo_cliente),
+          codigo_vendedor: idOuNull(obj(p.informacoes_adicionais).codVend),
+          data_previsao: dataIso(cab.data_previsao),
+          data_inclusao: dataIso(obj(p.infoCadastro).dInc),
+          valor_total: total === undefined || total === null ? null : num(total),
+          cabecalho: semItens as Json,
+          importado_em: new Date().toISOString(),
+        }
+      })
+      // vendas_pedidos (migration 0057) ainda não está em types/database.
+      const semTipos = supabase as unknown as SupabaseClient
+      for (const lote of emLotes(linhas, 500)) {
+        const { error } = await semTipos.from('vendas_pedidos').upsert(lote, { onConflict: 'empresa_id,codigo_pedido' })
+        if (error) throw new Error(error.message)
+      }
+
+      const porEtapa: Record<string, number> = {}
+      for (const l of linhas) {
+        const etapa = l.etapa ?? 'sem etapa'
+        porEtapa[etapa] = (porEtapa[etapa] ?? 0) + 1
+      }
+      await registrar(0, linhas.length, null)
+      return NextResponse.json({
+        ok: true,
+        pedidos: linhas.length,
+        por_etapa: porEtapa,
+        paginas: totalPaginas,
+        // O Omie lista do mais antigo para o mais novo: se truncar, faltam os recentes.
+        truncado: totalPaginas > MAX_PAGINAS_PEDIDOS,
+        sem_valor: linhas.filter((l) => l.valor_total === null).length,
+        sem_data_inclusao: linhas.filter((l) => l.data_inclusao === null).length,
       })
     }
 
