@@ -37,30 +37,21 @@ export function PedidoResumoModal({
       setPedido(null)
       setItens([])
       setVendedor(null)
-      const [pedidoResp, itensResp] = await Promise.all([
-        supabase.from('pedidos').select('*').eq('id', pedidoId as string).maybeSingle(),
-        supabase
-          .from('pedido_itens')
-          .select('*')
-          .eq('pedido_id', pedidoId as string)
-          .eq('excluido', false)
-          .order('criado_em', { ascending: true }),
-      ])
+      // Função do banco (security definer): a CS abre qualquer pedido, mesmo com o
+      // isolamento por vendedor. Custo e margem não vêm.
+      const { data: resumo, error: erroResumo } = await supabase.rpc('cs_pedido_resumo', {
+        p_pedido: pedidoId as string,
+      })
       if (!ativo) return
-      if (pedidoResp.error || !pedidoResp.data) {
+      const dados = resumo as unknown as { pedido: Pedido; itens: PedidoItem[]; vendedor: string | null } | null
+      if (erroResumo || !dados?.pedido) {
         setErro('Não foi possível carregar este pedido.')
         setCarregando(false)
         return
       }
-      setPedido(pedidoResp.data)
-      setItens(itensResp.data ?? [])
-      const { data: perfil } = await supabase
-        .from('profiles')
-        .select('nome')
-        .eq('id', pedidoResp.data.criado_por)
-        .maybeSingle()
-      if (!ativo) return
-      setVendedor(perfil?.nome ?? null)
+      setPedido(dados.pedido)
+      setItens(dados.itens ?? [])
+      setVendedor(dados.vendedor ?? null)
       setCarregando(false)
     }
     void carregar()

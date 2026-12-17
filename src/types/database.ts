@@ -1991,6 +1991,14 @@ export interface Database {
       }
     }
     Functions: {
+      cs_pedido_resumo: {
+        Args: { p_pedido: string }
+        Returns: Json
+      }
+      cs_pedidos_contatos: {
+        Args: { p_omie: number | null; p_cnpjs: string[] }
+        Returns: Json
+      }
       cs_dados_pedidos: {
         Args: { p_empresa: string }
         Returns: Json

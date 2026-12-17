@@ -112,29 +112,25 @@ export function ContatosCliente({
   useEffect(() => {
     let ativo = true
     async function carregar() {
-      const filtrosPedido: string[] = []
-      if (omieId) filtrosPedido.push(`cliente_omie_id.eq.${omieId}`)
+      const cnpjs: string[] = []
       if (cnpjDigitos) {
-        filtrosPedido.push(`cliente_cnpj.eq.${cnpjDigitos}`)
-        filtrosPedido.push(`cliente_cnpj.eq.${formatarCnpjInput(cnpjDigitos)}`)
+        cnpjs.push(cnpjDigitos)
+        cnpjs.push(formatarCnpjInput(cnpjDigitos))
       }
-      if (filtrosPedido.length === 0) return
+      if (!omieId && cnpjs.length === 0) return
 
-      const filtrosOp = filtrosPedido.filter((f) => f.startsWith('cliente_cnpj'))
       const [pedidos, ops] = await Promise.all([
-        supabase
-          .from('pedidos')
-          .select('cliente_contato, cliente_telefone')
-          .or(filtrosPedido.join(','))
-          .order('criado_em', { ascending: false })
-          .limit(200),
-        filtrosOp.length > 0
+        // Função do banco: a CS vê os contatos de pedidos de qualquer vendedor.
+        supabase.rpc('cs_pedidos_contatos', { p_omie: omieId, p_cnpjs: cnpjs }).then((r) => ({
+          data: (r.data ?? []) as unknown as { cliente_contato: string | null; cliente_telefone: string | null }[],
+        })),
+        cnpjs.length > 0
           ? supabase
               .from('oportunidades')
               .select(
                 'cliente_contato, cliente_telefone, contato_nome, contato_cargo, contato_email, contato_telefone, whatsapp_empresa',
               )
-              .or(filtrosOp.join(','))
+              .or(cnpjs.map((c) => `cliente_cnpj.eq.${c}`).join(','))
               .order('criado_em', { ascending: false })
               .limit(200)
           : Promise.resolve({ data: null }),
