@@ -88,6 +88,13 @@ interface Placar {
     faturamento?: Faturamento | null
     // Frescura do faturamento (última importação do Omie). null = não consultado.
     omie?: { ate: string | null; erro: string | null } | null
+    // Operação do Omie (não é placar): efetuados hoje e fila aguardando faturamento.
+    pedidos?: {
+      efetuados: number
+      efetuado_valor: number
+      nao_faturados: number
+      nao_faturado_valor: number
+    } | null
   }
   pessoas: Pessoa[]
 }
@@ -541,7 +548,7 @@ function FrescuraOmie({ omie }: { omie: NonNullable<Placar['equipe']['omie']> })
 // termômetro à esquerda, bloco de texto à direita.
 function CenaEquipe({ placar, ativa, topo }: { placar: Placar; ativa: boolean; topo: number }) {
   const entrou = useEntrou(ativa)
-  const { faturamento: f, percentual_mes, omie } = placar.equipe
+  const { faturamento: f, percentual_mes, omie, pedidos } = placar.equipe
   const pct = f && f.meta > 0 ? (f.realizado / f.meta) * 100 : 0
   const bateu = f ? pct >= 100 : percentual_mes >= 100
   const cor = f ? corDe(percentualDaCor(f.realizado, f.meta, f.esperado_agora)) : '#8A94A1'
@@ -586,6 +593,22 @@ function CenaEquipe({ placar, ativa, topo }: { placar: Placar; ativa: boolean; t
             <div className="tt-eqpc" style={{ color: cor }}>
               {Math.round(pct)}%
             </div>
+            {pedidos && (
+              <div className="tt-ped">
+                <div>
+                  <div className="tt-ped-rot">Pedidos hoje</div>
+                  <div className="tt-ped-val">
+                    {pedidos.efetuados} · {brl(pedidos.efetuado_valor)}
+                  </div>
+                </div>
+                <div>
+                  <div className="tt-ped-rot">Aguardando faturamento</div>
+                  <div className="tt-ped-val">
+                    {pedidos.nao_faturados} · {brl(pedidos.nao_faturado_valor)}
+                  </div>
+                </div>
+              </div>
+            )}
             {omie && <FrescuraOmie omie={omie} />}
           </div>
         </div>
@@ -1157,6 +1180,9 @@ const CSS = `
 .tt-eqmeta{font-size:38px;color:#AEB7C2;margin-top:18px;font-weight:600}
 .tt-eqper{font-size:24px;color:#6B7684;margin-top:10px;letter-spacing:3px}
 .tt-eqpc{font-size:64px;font-weight:900;margin-top:28px}
+.tt-ped{display:flex;gap:64px;margin-top:28px}
+.tt-ped-rot{font-size:20px;letter-spacing:5px;color:#6B7684;text-transform:uppercase}
+.tt-ped-val{font-size:44px;font-weight:800;color:#fff;margin-top:6px;font-variant-numeric:tabular-nums}
 .tt-omie{font-size:18px;color:#6B7684;margin-top:18px;letter-spacing:2px}
 .tt-omie.alerta{color:#A3E635}
 

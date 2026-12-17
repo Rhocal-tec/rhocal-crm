@@ -444,7 +444,13 @@ export async function GET(req: NextRequest) {
         .eq("vendas_sync.referencia", mesAtual)
     ).catch((e: unknown) => ({ data: null, error: e as { message?: string } }));
 
-    const [placar, cotacoes, metas, urgentes, feitas, pendentes, omieSync] = await Promise.all([
+    // Idem: pedidos do Omie (efetuados hoje + fila aguardando faturamento, sem filtro
+    // de data). Erro ou função ausente: o bloco some da tela.
+    const pedidosPromessa = Promise.resolve(
+      supabase.rpc("fn_tt_pedidos_omie" as never, { p_inicio: data, p_fim: data } as never)
+    ).catch((e: unknown) => ({ data: null, error: e as { message?: string } }));
+
+    const [placar, cotacoes, metas, urgentes, feitas, pendentes, omieSync, pedidosOmie] = await Promise.all([
       supabase.rpc("fn_tt_placar_dia", { p_empresa_id: empresaId, p_data: data }),
       supabase.rpc("fn_tt_cotacoes_prazo", { p_empresa_id: empresaId, p_ano: ano, p_mes: mes }),
       supabase
@@ -457,6 +463,7 @@ export async function GET(req: NextRequest) {
       feitasPromessa,
       pendentesPromessa,
       omiePromessa,
+      pedidosPromessa,
     ]);
 
     // supabase-js não lança em erro de consulta: sem isso a TV mostraria zeros.
@@ -632,7 +639,23 @@ export async function GET(req: NextRequest) {
           erro: syncs.some((e) => e.vendas_sync.some((s) => s.erro)) ? "falha na importação" : null,
         };
 
+    // A função devolve uma linha; sem dados ou com erro, null (a tela omite o bloco).
+    const linhaPedidos = (Array.isArray(pedidosOmie.data) ? pedidosOmie.data[0] : pedidosOmie.data) as
+      | Record<string, unknown>
+      | null
+      | undefined;
+    const pedidos =
+      pedidosOmie.error || !linhaPedidos
+        ? null
+        : {
+            efetuados: Number(linhaPedidos.efetuados) || 0,
+            efetuado_valor: Number(linhaPedidos.efetuado_valor) || 0,
+            nao_faturados: Number(linhaPedidos.nao_faturados) || 0,
+            nao_faturado_valor: Number(linhaPedidos.nao_faturado_valor) || 0,
+          };
+
     const equipe = {
+      pedidos,
       percentual_dia: media(percentuaisDe("dia")) ?? 0,
       percentual_mes: media(percentuaisDe("mes")) ?? 0,
       percentual_dia_ritmo: media(

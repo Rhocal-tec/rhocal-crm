@@ -297,8 +297,55 @@ async function sincronizar(supabase: SupabaseClient<Database>, slug: string, ref
         }
       }
 
+      // vendas_pedidos (migration 0057) ainda não está em types/database.
+      const semTipos = supabase as unknown as SupabaseClient
+
+      // virou_pedido_em (a primeira observação é a que vale). Lê o que já está
+      // no banco (etapa e data) para decidir em TypeScript, linha a linha:
+      //  1. já tem data -> mantém, nunca sobrescreve;
+      //  2. existia na etapa '00' e agora não é '00' -> virou entre duas importações: now();
+      //  3. linha nova fora de '00': só now() se dInc é hoje (America/Sao_Paulo);
+      //     dInc antigo = virou no passado, data desconhecida -> null (não carimba o legado).
+      const existentes = new Map<number, { etapa: string | null; virou: string | null }>()
+      for (const lote of emLotes(Array.from(documentos.keys()), 200)) {
+        const { data, error } = await semTipos
+          .from('vendas_pedidos')
+          .select('codigo_pedido, etapa, virou_pedido_em')
+          .eq('empresa_id', empresa.id)
+          .in('codigo_pedido', lote)
+        if (error) throw new Error(error.message)
+        for (const row of (data ?? []) as { codigo_pedido: number; etapa: string | null; virou_pedido_em: string | null }[]) {
+          existentes.set(Number(row.codigo_pedido), { etapa: row.etapa, virou: row.virou_pedido_em })
+        }
+      }
+      const agora = new Date().toISOString()
+      const hojeSp = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date())
+
+      // Nome do vendedor: uma chamada por execução. Falha não derruba a importação.
+      let nomesVend = new Map<number, string>()
+      try {
+        nomesVend = await nomesVendedores(cred)
+      } catch {
+        // segue com vendedor_nome nulo
+      }
+
       const linhas = Array.from(documentos, ([codigo, p]) => {
         const cab = obj(p.cabecalho)
+        const etapaDoc = textoOuNull(cab.etapa)
+        const dInc = dataIso(obj(p.infoCadastro).dInc)
+        const antes = existentes.get(codigo)
+        const virou = etapaDoc !== null && etapaDoc !== '00'
+        let virouPedidoEm: string | null
+        if (antes?.virou) virouPedidoEm = antes.virou
+        else if (!virou) virouPedidoEm = null
+        else if (antes) virouPedidoEm = antes.etapa === '00' ? agora : null
+        else virouPedidoEm = dInc === hojeSp ? agora : null
+        const codVend = idOuNull(obj(p.informacoes_adicionais).codVend)
         const semItens: Obj = { ...p }
         delete semItens.det
         const total = obj(p.total_pedido).valor_total_pedido
@@ -308,16 +355,16 @@ async function sincronizar(supabase: SupabaseClient<Database>, slug: string, ref
           numero_pedido: textoOuNull(cab.numero_pedido),
           etapa: textoOuNull(cab.etapa),
           codigo_cliente: idOuNull(cab.codigo_cliente),
-          codigo_vendedor: idOuNull(obj(p.informacoes_adicionais).codVend),
+          codigo_vendedor: codVend,
+          vendedor_nome: codVend ? nomesVend.get(codVend) ?? null : null,
           data_previsao: dataIso(cab.data_previsao),
-          data_inclusao: dataIso(obj(p.infoCadastro).dInc),
+          data_inclusao: dInc,
           valor_total: total === undefined || total === null ? null : num(total),
           cabecalho: semItens as Json,
+          virou_pedido_em: virouPedidoEm,
           importado_em: new Date().toISOString(),
         }
       })
-      // vendas_pedidos (migration 0057) ainda não está em types/database.
-      const semTipos = supabase as unknown as SupabaseClient
       for (const lote of emLotes(linhas, 500)) {
         const { error } = await semTipos.from('vendas_pedidos').upsert(lote, { onConflict: 'empresa_id,codigo_pedido' })
         if (error) throw new Error(error.message)
