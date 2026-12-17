@@ -499,7 +499,10 @@ export async function GET(req: NextRequest) {
 
     // Faturamento da equipe (meta sem dono), seg–sex da semana atual.
     let faturamento: {
-      realizado: number;
+      realizado: number; // faturado + aguardando
+      faturado: number; // só nota fiscal
+      aguardando: number; // pedidos da semana sem nota
+      aguardando_pedidos: number;
       base: number | null;
       meta: number;
       percentual: number;
@@ -519,11 +522,34 @@ export async function GET(req: NextRequest) {
           p_fim: semana.fimISO,
         });
         if (fat.error) throw new Error(fat.error.message);
-        const realizado = Math.round(Number(fat.data ?? 0) * 100) / 100;
+        const faturado = Math.round(Number(fat.data ?? 0) * 100) / 100;
+
+        // Pedido fechado na semana que ainda não virou nota. Erro aqui nunca derruba
+        // a rota: cai para zero e o termômetro volta a ser só nota fiscal.
+        let aguardando = 0;
+        let aguardandoPedidos = 0;
+        try {
+          const ag = await supabase.rpc(
+            "fn_tt_aguardando_periodo" as never,
+            { p_inicio: semana.inicioISO, p_fim: semana.fimISO } as never
+          );
+          if (ag.error) throw new Error(ag.error.message);
+          const linhaAg = (Array.isArray(ag.data) ? ag.data[0] : ag.data) as Record<string, unknown> | null | undefined;
+          aguardando = Math.round(Number(linhaAg?.valor ?? 0) * 100) / 100 || 0;
+          aguardandoPedidos = Number(linhaAg?.pedidos ?? 0) || 0;
+        } catch (e) {
+          console.warn("[tv/placar] fn_tt_aguardando_periodo:", e instanceof Error ? e.message : e);
+        }
+
+        // realizado = venda fechada (nota + aguardando nota); alimenta tudo que deriva dele.
+        const realizado = Math.round((faturado + aguardando) * 100) / 100;
         const meta = Number(metaFat.valor_meta);
         const esperado = umaCasa(meta * semana.fracao);
         faturamento = {
           realizado,
+          faturado,
+          aguardando,
+          aguardando_pedidos: aguardandoPedidos,
           base: metaFat.valor_base === null ? null : Number(metaFat.valor_base),
           meta,
           percentual: Math.min(100, Math.round((realizado / meta) * 100)),

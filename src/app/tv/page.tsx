@@ -64,7 +64,10 @@ interface Pessoa {
 }
 
 interface Faturamento {
-  realizado: number
+  realizado: number // total: faturado + aguardando
+  faturado?: number
+  aguardando?: number
+  aguardando_pedidos?: number
   base: number | null
   meta: number
   percentual: number
@@ -520,6 +523,10 @@ function CenaPessoa({
   )
 }
 
+// Segmentos do termômetro: laranja é venda fechada (boa notícia), nunca alerta.
+const COR_FATURADO = '#22C55E'
+const COR_AGUARDANDO = '#F05A28'
+
 // Dado com mais que isso fica em destaque: parece que a equipe vendeu menos.
 const OMIE_VELHO_MS = 3 * 60 * 60_000
 
@@ -551,7 +558,12 @@ function CenaEquipe({ placar, ativa, topo }: { placar: Placar; ativa: boolean; t
   const pct = f && f.meta > 0 ? (f.realizado / f.meta) * 100 : 0
   const bateu = f ? pct >= 100 : percentual_mes >= 100
   const cor = f ? corDe(percentualDaCor(f.realizado, f.meta, f.esperado_agora)) : '#8A94A1'
-  const altura = Math.min(100, Math.max(0, pct)) / 100
+  // Verde = nota emitida; laranja = pedido fechado sem nota. Total limitado a 100%:
+  // se o verde sozinho já enche o tubo, o laranja não aparece.
+  const aguardando = f?.aguardando ?? 0
+  const faturado = f ? (f.faturado ?? f.realizado - aguardando) : 0
+  const altVerde = f && f.meta > 0 ? Math.min(1, Math.max(0, faturado / f.meta)) : 0
+  const altLaranja = f && f.meta > 0 ? Math.min(1 - altVerde, Math.max(0, aguardando / f.meta)) : 0
   const ritmo = f && f.esperado_agora !== null && f.meta > 0 ? (f.esperado_agora / f.meta) * 100 : null
   return (
     <div className={`tt-cena${ativa ? ' on' : ''}`} style={{ top: topo }}>
@@ -564,13 +576,25 @@ function CenaEquipe({ placar, ativa, topo }: { placar: Placar; ativa: boolean; t
                   <b>{brl((f.meta * m) / 100)}</b>
                 </i>
               ))}
+              {/* Dois segmentos empilhados: verde (nota emitida) embaixo, laranja (aguardando nota) em cima */}
               <div
                 className="tt-merc"
                 style={{
-                  height: entrou ? `calc((100% - 22px) * ${altura})` : 0,
-                  background: `linear-gradient(180deg,${cor},${cor}AA)`,
+                  height: entrou ? `calc((100% - 22px) * ${altVerde})` : 0,
+                  background: `linear-gradient(180deg,${COR_FATURADO},${COR_FATURADO}CC)`,
                 }}
               />
+              {altLaranja > 0 && (
+                <div
+                  className="tt-merc"
+                  style={{
+                    bottom: `calc(11px + (100% - 22px) * ${altVerde})`,
+                    height: entrou ? `calc((100% - 22px) * ${altLaranja})` : 0,
+                    background: `linear-gradient(180deg,${COR_AGUARDANDO},${COR_AGUARDANDO}CC)`,
+                    borderRadius: altVerde > 0 ? '63px 63px 0 0' : undefined,
+                  }}
+                />
+              )}
               {/* mesma regra dos cards: abaixo de 5% a marca não informa nada */}
               {ritmo !== null && ritmo >= 5 && ritmo < 100 && (
                 <i className="tt-alvo" style={{ bottom: `${ritmo}%` }}>
@@ -591,6 +615,22 @@ function CenaEquipe({ placar, ativa, topo }: { placar: Placar; ativa: boolean; t
             <div className="tt-eqper">{f.periodo_label}</div>
             <div className="tt-eqpc" style={{ color: cor }}>
               {Math.round(pct)}%
+            </div>
+            <div className="tt-leg">
+              <div>
+                <i style={{ background: COR_FATURADO }} />
+                Faturado <b>{brl(faturado)}</b>
+              </div>
+              {aguardando > 0 && (
+                <div>
+                  <i style={{ background: COR_AGUARDANDO }} />
+                  Aguardando nota{' '}
+                  <b>
+                    {brl(aguardando)}
+                    {f.aguardando_pedidos ? ` · ${f.aguardando_pedidos} ${f.aguardando_pedidos === 1 ? 'pedido' : 'pedidos'}` : ''}
+                  </b>
+                </div>
+              )}
             </div>
             {pedidos && (
               <div className="tt-ped">
@@ -1178,6 +1218,10 @@ const CSS = `
 .tt-eqmeta{font-size:38px;color:#AEB7C2;margin-top:18px;font-weight:600}
 .tt-eqper{font-size:24px;color:#6B7684;margin-top:10px;letter-spacing:3px}
 .tt-eqpc{font-size:64px;font-weight:900;margin-top:28px}
+.tt-leg{margin-top:22px;display:flex;flex-direction:column;gap:8px;font-size:30px;color:#AEB7C2}
+.tt-leg>div{display:flex;align-items:center;gap:14px}
+.tt-leg i{width:22px;height:22px;border-radius:5px;flex:none;display:block}
+.tt-leg b{margin-left:auto;padding-left:36px;color:#fff;font-weight:800;font-variant-numeric:tabular-nums}
 .tt-ped{display:flex;gap:64px;margin-top:28px}
 .tt-ped-rot{font-size:20px;letter-spacing:5px;color:#6B7684;text-transform:uppercase}
 .tt-ped-val{font-size:44px;font-weight:800;color:#fff;margin-top:6px;font-variant-numeric:tabular-nums}
