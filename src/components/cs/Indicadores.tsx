@@ -310,6 +310,145 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:3px 4px;
     janela.document.close()
   }
 
+
+  // Apresentação mensal: páginas A4 na horizontal (uma por assunto), prontas para
+  // imprimir ou salvar em PDF. Usa os mesmos números das telas de Indicadores.
+  function abrirApresentacao() {
+    const empresa = empresaAtiva?.nome_fantasia ?? 'CS'
+    const cor = empresaAtiva?.slug === 'matseg' ? '#E0A800' : '#F1592A'
+    const mes = rotuloPeriodo(periodo)
+    const geradoEm = new Date().toLocaleString('pt-BR')
+
+    const barras = (linhas: [string, number][], max = 8) => {
+      const top = linhas.slice(0, max)
+      const maior = Math.max(1, ...top.map((l) => l[1]))
+      if (top.length === 0) return '<p class="vazio">Sem dados no período.</p>'
+      return top
+        .map(
+          ([r, v]) =>
+            `<div class="barra"><span class="rot">${escHtml(r)}</span><span class="trilho"><span class="cheio" style="width:${Math.max(3, Math.round((v / maior) * 100))}%"></span></span><span class="num">${v}</span></div>`,
+        )
+        .join('')
+    }
+    const kpi = (titulo: string, valor: string, sub?: string, alerta?: boolean) =>
+      `<div class="kpi"><div class="kt">${escHtml(titulo)}</div><div class="kv${alerta ? ' al' : ''}">${escHtml(valor)}</div>${sub ? `<div class="ks">${escHtml(sub)}</div>` : ''}</div>`
+    const tabela = (colunas: string[], linhas: (string | number)[][]) =>
+      linhas.length === 0
+        ? '<p class="vazio">Sem dados no período.</p>'
+        : `<table><thead><tr>${colunas.map((c) => `<th>${escHtml(c)}</th>`).join('')}</tr></thead><tbody>${linhas
+            .map((l) => `<tr>${l.map((v) => `<td>${escHtml(v)}</td>`).join('')}</tr>`)
+            .join('')}</tbody></table>`
+    const slide = (titulo: string, corpo: string, n: number) =>
+      `<section class="slide"><header><h2>${escHtml(titulo)}</h2><span>${escHtml(empresa)} · ${escHtml(mes)}</span></header><div class="corpo">${corpo}</div><footer><span>Relatório mensal do CS</span><span>${n}</span></footer></section>`
+
+    const porDiaOrdenado = [...d.dias].sort((a, b) => a[0].localeCompare(b[0])).slice(-31)
+    const maxDia = Math.max(meta, ...porDiaOrdenado.map(([, v]) => v.total), 1)
+    const colunasDia = porDiaOrdenado
+      .map(
+        ([k, v]) =>
+          `<div class="col"><div class="pilha"><div class="pino${v.total >= meta ? ' ok' : ''}" style="height:${Math.round((v.total / maxDia) * 100)}%"></div></div><div class="eixo">${escHtml(k.slice(8))}</div></div>`,
+      )
+      .join('')
+    const linhaMeta = Math.round((meta / maxDia) * 100)
+
+    const faixaNps =
+      d.comNota.length === 0
+        ? '<p class="vazio">Nenhuma pesquisa com nota no período.</p>'
+        : `<div class="nps"><div class="det" style="flex:${Math.max(d.det, 0.0001)}">${d.det} detratores</div><div class="neu" style="flex:${Math.max(d.neut, 0.0001)}">${d.neut} neutros</div><div class="pro" style="flex:${Math.max(d.prom, 0.0001)}">${d.prom} promotores</div></div>`
+
+    const slides = [
+      `<section class="slide capa"><div class="faixa"></div><div class="capa-txt"><p class="eyebrow">${escHtml(empresa)}</p><h1>Relatório mensal<br/>do CS</h1><p class="mes">${escHtml(mes)}</p><p class="ger">Pós-venda e relacionamento com o cliente · gerado em ${escHtml(geradoEm)}</p></div></section>`,
+      slide(
+        'Visão geral',
+        `<div class="kpis g4">${kpi('Contatos feitos', String(d.contatos.length), `${diasMeta} dia(s) com meta de ${meta} batida`)}${kpi('Taxa de resposta', pct(respondeu, d.contatos.length), `${respondeu} responderam · ${semRetorno} sem retorno`)}${kpi('NPS', d.nps === null ? '—' : String(d.nps), `${d.comNota.length} pesquisa(s) com nota`)}${kpi('Nota média', d.media === null ? '—' : d.media.toFixed(1), 'de 0 a 10')}</div><div class="kpis g4">${kpi('Reclamações no período', String(d.reclam.length), `${d.abertas.length} abertas · ${d.fechadas.length} resolvidas`)}${kpi('Reclamações vencidas', String(d.vencidas.length), 'prazo de retorno estourado', d.vencidas.length > 0)}${kpi('Repasses', String(d.rep.length), `${d.rep.filter((r) => r.resultado === 'pendente').length} pendentes`)}${kpi('Valor fechado em repasses', formatarMoeda(valorFechado), `${d.fechados.length} pedido(s) fechado(s)`)}</div>`,
+        2,
+      ),
+      slide(
+        'Atendimento',
+        `<div class="duas"><div><h3>Contatos por dia <small>(linha tracejada = meta de ${meta})</small></h3><div class="grafico"><div class="meta" style="bottom:${linhaMeta}%"></div>${colunasDia || '<p class="vazio">Sem contatos no período.</p>'}</div></div><div><h3>Por fase</h3>${tabela(['Fase', 'Contatos', 'Resposta', 'Sem retorno', 'Nota'], porFase)}<h3>Por canal</h3>${barras(contar(d.contatos, (c) => CANAIS.find((x) => x.valor === c.canal)?.label ?? c.canal) as [string, number][], 6)}</div></div>`,
+        3,
+      ),
+      slide(
+        'Equipe',
+        `<div class="uma">${tabela(['Atendente', 'Contatos', 'Com retorno', 'Sem retorno', 'Reclamações', 'Repasses'], atendentes)}</div>`,
+        4,
+      ),
+      slide(
+        'Satisfação dos clientes',
+        `<div class="kpis g3">${kpi('NPS', d.nps === null ? '—' : String(d.nps), '% promotores − % detratores')}${kpi('Nota média', d.media === null ? '—' : d.media.toFixed(1), `${d.comNota.length} pesquisa(s)`)}${kpi('Promotores', pct(d.prom, d.comNota.length), 'notas 9 e 10')}</div>${faixaNps}<div class="duas"><div><h3>Distribuição das notas</h3>${barras(contar(d.comNota, (p) => String(p.nota)).sort((a, b) => Number(b[0]) - Number(a[0])) as [string, number][], 11)}</div><div><h3>Motivos das notas</h3>${barras(contar(d.pesquisas, (p) => p.motivos) as [string, number][], 8)}</div></div>`,
+        5,
+      ),
+      slide(
+        'O que os clientes dizem',
+        `<div class="tres"><div><h3>Uma palavra que descreve a marca</h3>${barras(contar(d.pesquisas, (p) => p.p1_palavra?.toLowerCase()) as [string, number][], 8)}</div><div><h3>Por que escolheram</h3>${barras(contar(d.pesquisas, (p) => p.p2_motivos) as [string, number][], 8)}</div><div><h3>Como conheceram</h3>${barras(contar(d.pesquisas, (p) => p.p5_origem) as [string, number][], 8)}</div></div>`,
+        6,
+      ),
+      slide(
+        'Reclamações',
+        `<div class="kpis g4">${kpi('No período', String(d.reclam.length))}${kpi('Abertas', String(d.abertas.length))}${kpi('Vencidas', String(d.vencidas.length), undefined, d.vencidas.length > 0)}${kpi('Retorno no prazo', pct(d.noPrazo, d.comRetorno.length), d.horasMedias === null ? 'Sem retornos ainda' : `média de ${d.horasMedias.toFixed(0)} h`)}</div><div class="duas"><div><h3>Por categoria</h3>${barras(contar(d.reclam, (r) => r.categoria) as [string, number][], 8)}</div><div><h3>Por área responsável</h3>${barras(contar(d.reclam, (r) => r.area_responsavel) as [string, number][], 8)}</div></div>`,
+        7,
+      ),
+      slide(
+        'Repasses para vendas',
+        `<div class="kpis g4">${kpi('Repasses', String(d.rep.length))}${kpi('Pendentes', String(d.rep.filter((r) => r.resultado === 'pendente').length))}${kpi('Fecharam pedido', pct(d.fechados.length, d.encerrados.length), `${d.fechados.length} pedido(s)`)}${kpi('Valor fechado', formatarMoeda(valorFechado))}</div><div class="duas"><div><h3>Por destino</h3>${tabela(['Destino', 'Total', 'Fechados', 'Pendentes'], DESTINOS_REPASSE.map((x) => {
+          const r = d.rep.filter((i) => i.destino === x.valor)
+          return [x.label, r.length, r.filter((i) => i.resultado === 'pedido_fechado').length, r.filter((i) => i.resultado === 'pendente').length]
+        }).filter((l) => (l[1] as number) > 0))}</div><div><h3>Por resultado</h3>${barras(RESULTADOS_REPASSE.map((x) => [x.label, d.rep.filter((i) => i.resultado === x.valor).length] as [string, number]).filter((l) => l[1] > 0), 8)}</div></div>`,
+        8,
+      ),
+    ].join('')
+
+    const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Apresentação CS · ${escHtml(empresa)} · ${escHtml(mes)}</title>
+<style>
+@page{size:A4 landscape;margin:0}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+:root{--cor:${cor}}
+body{margin:0;background:#e9e9ec;font-family:Arial,Helvetica,sans-serif;color:#1d1d22}
+.barra-topo{position:sticky;top:0;z-index:5;background:#1d1d22;color:#fff;padding:10px 16px;display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:13px}
+.barra-topo button{background:var(--cor);color:#fff;border:0;border-radius:6px;padding:8px 16px;font-size:13px;font-weight:bold;cursor:pointer}
+.slide{width:297mm;height:210mm;margin:16px auto;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.2);padding:14mm 16mm;display:flex;flex-direction:column;page-break-after:always;break-after:page;overflow:hidden;position:relative}
+header{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid var(--cor);padding-bottom:6px;margin-bottom:10mm}
+header h2{margin:0;font-size:26px}header span{color:#777;font-size:12px}
+.corpo{flex:1;display:flex;flex-direction:column;gap:8mm}
+footer{display:flex;justify-content:space-between;color:#999;font-size:10px;margin-top:6mm}
+.capa{background:#15151a;color:#fff;justify-content:center}
+.capa .faixa{position:absolute;left:0;top:0;bottom:0;width:14mm;background:var(--cor)}
+.capa-txt{padding-left:18mm}
+.eyebrow{text-transform:uppercase;letter-spacing:4px;color:var(--cor);font-weight:bold;margin:0 0 8mm}
+.capa h1{font-size:54px;line-height:1.05;margin:0 0 8mm}
+.mes{font-size:28px;margin:0 0 4mm;text-transform:capitalize}.ger{color:#aaa;font-size:13px;margin:0}
+.kpis{display:grid;gap:6mm}.g4{grid-template-columns:repeat(4,1fr)}.g3{grid-template-columns:repeat(3,1fr)}
+.kpi{border:1px solid #e1e1e6;border-top:4px solid var(--cor);border-radius:6px;padding:5mm}
+.kt{font-size:11px;text-transform:uppercase;color:#777;letter-spacing:.5px}.kv{font-size:38px;font-weight:bold;margin:2mm 0}.kv.al{color:#c0392b}.ks{font-size:11px;color:#777}
+.duas{display:grid;grid-template-columns:1fr 1fr;gap:10mm}.tres{display:grid;grid-template-columns:repeat(3,1fr);gap:8mm}.uma{max-width:100%}
+h3{font-size:14px;margin:0 0 3mm}h3 small{font-weight:normal;color:#888;font-size:11px}
+.barra{display:grid;grid-template-columns:34% 1fr 30px;gap:6px;align-items:center;margin-bottom:5px;font-size:12px}
+.rot{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.trilho{background:#eee;border-radius:4px;height:12px;display:block}
+.cheio{background:var(--cor);height:12px;border-radius:4px;display:block}.num{text-align:right;font-weight:bold}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-bottom:5mm}th,td{text-align:left;padding:5px 6px;border-bottom:1px solid #eee}th{color:#777;font-weight:normal;font-size:11px}
+.vazio{color:#999;font-size:12px}
+.grafico{position:relative;height:62mm;display:flex;align-items:flex-end;gap:3px;border-bottom:1px solid #ccc;padding-bottom:0}
+.col{flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end}
+.pilha{width:100%;flex:1;display:flex;align-items:flex-end}.pino{width:100%;background:#c9c9d1;border-radius:3px 3px 0 0}.pino.ok{background:var(--cor)}
+.eixo{font-size:8px;color:#888;margin-top:2px}
+.meta{position:absolute;left:0;right:0;border-top:2px dashed #555;height:0}
+.nps{display:flex;height:11mm;border-radius:6px;overflow:hidden;color:#fff;font-size:12px;font-weight:bold}
+.nps div{display:flex;align-items:center;justify-content:center;min-width:24mm}
+.det{background:#c0392b}.neu{background:#9a9aa5}.pro{background:#2e9e5b}
+@media print{body{background:#fff}.barra-topo{display:none}.slide{margin:0;box-shadow:none}}
+</style></head><body>
+<div class="barra-topo"><span>Apresentação mensal do CS · ${escHtml(empresa)} · ${escHtml(mes)} — na janela de impressão, escolha <b>Salvar como PDF</b> ou a impressora, papel A4 na horizontal, sem margens.</span><button onclick="window.print()">Imprimir / salvar PDF</button></div>
+${slides}
+</body></html>`
+    const janela = window.open('', '_blank')
+    if (!janela) {
+      alert('O navegador bloqueou a nova janela. Libere pop-ups para o CRM e tente de novo.')
+      return
+    }
+    janela.document.write(html)
+    janela.document.close()
+  }
+
   return (
     <div className="flex flex-col gap-4 p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -332,8 +471,11 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:3px 4px;
               <option value="tudo">Todo o período</option>
             </optgroup>
           </select>
-          <button onClick={abrirRelatorio} className="rounded-md bg-accent-primary px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-primary-dark">
-            📄 Relatório do período (PDF)
+          <button onClick={abrirApresentacao} className="rounded-md bg-accent-primary px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-primary-dark">
+            📊 Apresentação mensal (imprimir)
+          </button>
+          <button onClick={abrirRelatorio} className="rounded-md border border-white/15 px-3 py-1.5 text-sm text-primary/80 hover:bg-white/10">
+            📄 Relatório em tabelas (PDF)
           </button>
           <button onClick={exportarCsv} className="rounded-md border border-white/15 px-3 py-1.5 text-sm text-primary/80 hover:bg-white/10">
             ⬇ Exportar contatos (CSV)
