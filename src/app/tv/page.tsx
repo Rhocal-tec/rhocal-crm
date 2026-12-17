@@ -111,7 +111,6 @@ type CenaTv =
 // a abertura: a equipe não pode ficar um minuto sem placar no meio do expediente.
 const ABERTURA_MS = 60_000
 const CHAVE_ABERTURA_EM = 'tt_abertura_em'
-const CHAVE_VERSICULO = 'tt_versiculo'
 const ABERTURA_FADE_MS = 900
 
 // Versículos — tradução João Ferreira de Almeida (domínio público).
@@ -723,30 +722,29 @@ function dataEmSaoPaulo(agora: Date): string {
 // Versículo sequencial: lê a posição guardada, soma 1 (módulo do tamanho da lista)
 // e grava de volta — percorre os 31 antes de repetir. Se o localStorage falhar,
 // sorteia um.
-function proximoVersiculo(): [string, string] {
+// Versículo do dia escolhido pela própria data: mesma data, mesmo versículo,
+// em qualquer navegador, sem nada guardado. O contador em localStorage que
+// havia aqui repetia o versículo quando a TV abria em janela anônima ou em
+// outro aparelho, porque cada navegador tinha a sua própria contagem.
+function versiculoDoDia(hoje: string): [string, string] {
+  const [a, m, d] = hoje.split('-').map(Number)
+  const dias = Math.floor(Date.UTC(a, m - 1, d) / 86_400_000)
   const total = VERSICULOS.length
-  try {
-    const anterior = Number(window.localStorage.getItem(CHAVE_VERSICULO))
-    const indice = ((Number.isFinite(anterior) ? Math.trunc(anterior) : -1) + 1 + total) % total
-    window.localStorage.setItem(CHAVE_VERSICULO, String(indice))
-    return VERSICULOS[indice]
-  } catch {
-    return VERSICULOS[Math.floor(Math.random() * total)]
-  }
+  return VERSICULOS[((dias % total) + total) % total]
 }
 
 // Decide se a abertura aparece: só quando tt_abertura_em não é a data de hoje. A
 // data é gravada ANTES de avançar o versículo. Qualquer falha de localStorage =
 // mostra a abertura normalmente.
 function decidirAbertura(): { mostrar: boolean; versiculo: [string, string] | null } {
+  const hoje = dataEmSaoPaulo(new Date())
   try {
-    const hoje = dataEmSaoPaulo(new Date())
     if (window.localStorage.getItem(CHAVE_ABERTURA_EM) === hoje) return { mostrar: false, versiculo: null }
     window.localStorage.setItem(CHAVE_ABERTURA_EM, hoje)
   } catch {
     // segue para mostrar a abertura
   }
-  return { mostrar: true, versiculo: proximoVersiculo() }
+  return { mostrar: true, versiculo: versiculoDoDia(hoje) }
 }
 
 function Abertura({ sai, data, versiculo }: { sai: boolean; data: string; versiculo: [string, string] }) {
