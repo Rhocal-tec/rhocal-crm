@@ -550,13 +550,21 @@ function FrescuraOmie({ omie }: { omie: NonNullable<Placar['equipe']['omie']> })
   return <div className={`tt-omie${velho ? ' alerta' : ''}`}>Omie até {texto}</div>
 }
 
+// A equipe bateu: total (faturado + aguardando) contra a meta >= 100%. Sem faturamento
+// configurado, vale o percentual do mês. Usada pela frase da cena e pelo confete.
+function equipeBateu(equipe: Placar['equipe']): boolean {
+  const f = equipe.faturamento
+  if (f) return f.meta > 0 && (f.realizado / f.meta) * 100 >= 100
+  return equipe.percentual_mes >= 100
+}
+
 // Termômetro vertical do faturamento da semana (porte de cenaEquipe() no protótipo):
 // termômetro à esquerda, bloco de texto à direita.
 function CenaEquipe({ placar, ativa, topo }: { placar: Placar; ativa: boolean; topo: number }) {
   const entrou = useEntrou(ativa)
-  const { faturamento: f, percentual_mes, omie, pedidos } = placar.equipe
+  const { faturamento: f, omie, pedidos } = placar.equipe
   const pct = f && f.meta > 0 ? (f.realizado / f.meta) * 100 : 0
-  const bateu = f ? pct >= 100 : percentual_mes >= 100
+  const bateu = equipeBateu(placar.equipe)
   const cor = f ? corDe(percentualDaCor(f.realizado, f.meta, f.esperado_agora)) : '#8A94A1'
   // Verde = nota emitida; laranja = pedido fechado sem nota. Total limitado a 100%:
   // se o verde sozinho já enche o tubo, o laranja não aparece.
@@ -966,7 +974,14 @@ export default function TvPage() {
 
   const cenaAtual = cenas[indice]
   const pessoaAtual = cenaAtual?.tipo === 'pessoa' ? cenaAtual.pessoa : undefined
-  const bateuAtual = pessoaAtual ? pessoaAtual.indicadores.some(bateuMeta) : false
+  const bateuAtual =
+    cenaAtual?.tipo === 'equipe'
+      ? placar
+        ? equipeBateu(placar.equipe)
+        : false
+      : pessoaAtual
+        ? pessoaAtual.indicadores.some(bateuMeta)
+        : false
 
   return (
     <div className="tt-root">
