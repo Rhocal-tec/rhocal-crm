@@ -260,6 +260,21 @@ async function obterContaCorrentePadrao(
   return resolvida
 }
 
+// Cliente bloqueado no Omie (sincronizado pelo cron /api/cron/omie-bloqueios).
+async function motivoBloqueioCliente(
+  supabase: ReturnType<typeof createClient>,
+  omieClienteId: number | null | undefined,
+): Promise<string | null> {
+  if (!omieClienteId) return null
+  const { data } = await supabase
+    .from('clientes')
+    .select('omie_bloqueio_motivo')
+    .eq('omie_cliente_id', omieClienteId)
+    .eq('omie_bloqueado', true)
+    .limit(1)
+  return data && data.length > 0 ? data[0].omie_bloqueio_motivo ?? 'Cliente bloqueado no Omie' : null
+}
+
 export async function POST(request: Request) {
   const supabase = createClient()
 
@@ -356,6 +371,13 @@ export async function POST(request: Request) {
 
       if (erroPedido || !pedido) {
         return NextResponse.json({ erro: 'Pedido não encontrado.' }, { status: 404 })
+      }
+      const bloqueioCriar = await motivoBloqueioCliente(supabase, codigoClienteOmie ?? pedido.cliente_omie_id)
+      if (bloqueioCriar) {
+        return NextResponse.json(
+          { erro: `Cliente BLOQUEADO no Omie (${bloqueioCriar}). Não é possível gerar o orçamento.` },
+          { status: 409 },
+        )
       }
       // Qualquer etapa a partir da cotação — não precisa mais ser exatamente
       // PEDIDO_COTADO, já que o pedido pode ter avançado no fluxo.
@@ -540,6 +562,13 @@ export async function POST(request: Request) {
 
       if (erroPedido || !pedido) {
         return NextResponse.json({ erro: 'Pedido não encontrado.' }, { status: 404 })
+      }
+      const bloqueioConverter = await motivoBloqueioCliente(supabase, pedido.cliente_omie_id)
+      if (bloqueioConverter) {
+        return NextResponse.json(
+          { erro: `Cliente BLOQUEADO no Omie (${bloqueioConverter}). Não é possível converter em Pedido de Venda.` },
+          { status: 409 },
+        )
       }
       if (pedido.status !== 'APROVADO_CLIENTE') {
         return NextResponse.json(

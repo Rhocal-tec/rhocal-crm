@@ -671,6 +671,9 @@ export interface Database {
           estado: string | null
           cep: string | null
           observacoes: string | null
+          omie_bloqueado: boolean
+          omie_bloqueio_motivo: string | null
+          omie_bloqueio_verificado_em: string | null
           omie_cliente_id: number | null
           empresa_id: string | null
           criado_por: string | null
@@ -692,6 +695,9 @@ export interface Database {
           estado?: string | null
           cep?: string | null
           observacoes?: string | null
+          omie_bloqueado?: boolean
+          omie_bloqueio_motivo?: string | null
+          omie_bloqueio_verificado_em?: string | null
           omie_cliente_id?: number | null
           empresa_id?: string | null
           criado_por?: string | null
@@ -713,6 +719,9 @@ export interface Database {
           estado?: string | null
           cep?: string | null
           observacoes?: string | null
+          omie_bloqueado?: boolean
+          omie_bloqueio_motivo?: string | null
+          omie_bloqueio_verificado_em?: string | null
           omie_cliente_id?: number | null
           empresa_id?: string | null
           criado_por?: string | null

@@ -233,6 +233,14 @@ export function ClientesList({ setor }: { setor: SetorTipo }) {
                   >
                     <td className="px-4 py-2.5">
                       <span className="font-medium text-primary">{cliente.razao_social}</span>
+                      {cliente.omie_bloqueado && (
+                        <span
+                          title={cliente.omie_bloqueio_motivo ?? 'Bloqueado no Omie'}
+                          className="ml-1.5 rounded-full bg-accent-danger/15 px-2 py-0.5 text-xs font-semibold text-accent-danger"
+                        >
+                          BLOQUEADO
+                        </span>
+                      )}
                       {cliente.nome_fantasia && (
                         <span className="ml-1.5 text-xs text-muted">({cliente.nome_fantasia})</span>
                       )}

@@ -144,6 +144,27 @@ export function NovoOrcamentoModal({
   const [buscandoCnpj, setBuscandoCnpj] = useState(false)
   const [avisoCnpj, setAvisoCnpj] = useState<string | null>(null)
   const [clienteOmieId, setClienteOmieId] = useState<number | null>(null)
+  // Cliente bloqueado no Omie (faturamento bloqueado ou inativo): não deixa criar orçamento.
+  const [bloqueioCliente, setBloqueioCliente] = useState<string | null>(null)
+  useEffect(() => {
+    if (clienteOmieId === null) {
+      setBloqueioCliente(null)
+      return
+    }
+    let ativo = true
+    void supabase
+      .from('clientes')
+      .select('omie_bloqueado, omie_bloqueio_motivo')
+      .eq('omie_cliente_id', clienteOmieId)
+      .eq('omie_bloqueado', true)
+      .limit(1)
+      .then(({ data }) => {
+        if (ativo) setBloqueioCliente(data && data.length > 0 ? data[0].omie_bloqueio_motivo ?? 'Cliente bloqueado no Omie' : null)
+      })
+    return () => {
+      ativo = false
+    }
+  }, [clienteOmieId, supabase])
   const [clienteNome, setClienteNome] = useState('')
   const [sugestoesCliente, setSugestoesCliente] = useState<SugestaoClienteUnificada[]>([])
   const [buscandoCliente, setBuscandoCliente] = useState(false)
@@ -683,6 +704,10 @@ export function NovoOrcamentoModal({
     const clienteValido = clienteNome.trim()
     if (!clienteValido) {
       setErro('Informe o nome do cliente.')
+      return
+    }
+    if (bloqueioCliente) {
+      setErro(`Cliente BLOQUEADO no Omie (${bloqueioCliente}). Não é possível criar orçamento.`)
       return
     }
 
@@ -1356,6 +1381,11 @@ export function NovoOrcamentoModal({
           </div>
         </div>
 
+        {bloqueioCliente && (
+          <p className="rounded-md border border-accent-danger/40 bg-accent-danger/10 px-3 py-2 text-sm font-medium text-accent-danger">
+            Cliente BLOQUEADO no Omie ({bloqueioCliente}). Não é possível criar orçamento.
+          </p>
+        )}
         {erro && (
           <div className="rounded-md border border-accent-danger/30 bg-accent-danger/10 px-3 py-2 text-sm text-accent-danger">
             {erro}
